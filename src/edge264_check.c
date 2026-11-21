@@ -626,6 +626,7 @@ int main(int argc, char *argv[]) {
 	test("tests/scaling-lists", NULL, 0x142869cb);
 	test("tests/mvc-mmco5-pairing", NULL, 0x0cb5c2d6);
 	test("tests/mvc-mmco5-absent-view", NULL, 0x55875503);
+	test("tests/mvc-baseless-dependent", NULL, 0x8afb4803);
 	test("tests/bumping", NULL, 0x7cc6630a);
 	test("tests/bumping-mvc", NULL, 0x92813ce0);
 	test("tests/level-violations", NULL, 0x89855cf7);

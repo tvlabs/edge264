@@ -115,6 +115,7 @@ Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg,
 	dec->PrevRefFrameNum[0] = dec->PrevRefFrameNum[1] = -1;
 	dec->prevFrameId = UINT_MAX; // wraps to 0 for the first frame
 	dec->inter_view_flag = 1;
+	dec->inter_view_ref = 1;
 	dec->frame_top_poc = dec->frame_bottom_poc = INT64_MIN;
 	dec->last_output_poc = INT64_MIN;
 	dec->taskPics_v = set8(-1);
@@ -371,8 +372,8 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out, int borrow) {
 		int top = dec->out.frame_crop_offsets[0];
 		int left = dec->out.frame_crop_offsets[3];
 		int offY = top * dec->out.stride_Y + (dec->out.bit_depth_Y == 8 ? left : left << 1);
-		int topC = dec->sps.chroma_format_idc == 3 ? top : top >> 1;
-		int leftC = dec->sps.chroma_format_idc == 1 ? left >> 1 : left;
+		int topC = dec->sps[0].chroma_format_idc == 3 ? top : top >> 1;
+		int leftC = dec->sps[0].chroma_format_idc == 1 ? left >> 1 : left;
 		int offC = dec->plane_size_Y + topC * dec->out.stride_C + (dec->out.bit_depth_C == 8 ? leftC : leftC << 1);
 		if (pic0 >= 0) {
 			assert(dec->to_get_frames_l & dec->output_frames_l & 1ull << pic0);

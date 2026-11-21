@@ -1,22 +1,22 @@
 static int parse_buffering_period(Edge264Decoder *dec) {
 	get_ue16(&dec->gb, 31);
-	if (!dec->sps.BitDepth_Y) // if SPS wasn't initialized
+	if (!dec->sps[0].log2_max_frame_num) // if SPS wasn't initialized
 		return EBADMSG;
-	log_dec(dec, "    delay_bits: %u\n", dec->sps.initial_cpb_removal_delay_length);
-	if (dec->sps.nal_hrd_cpb_cnt)
+	log_dec(dec, "    delay_bits: %u\n", dec->sps[0].initial_cpb_removal_delay_length);
+	if (dec->sps[0].nal_hrd_cpb_cnt)
 		log_dec(dec, "    nal_hrd_cpbs:\n");
-	for (int i = dec->sps.nal_hrd_cpb_cnt; i--; ) {
-		int initial_cpb_removal_delay = get_uv(&dec->gb, dec->sps.initial_cpb_removal_delay_length);
-		int initial_cpb_removal_delay_offset = get_uv(&dec->gb, dec->sps.initial_cpb_removal_delay_length);
+	for (int i = dec->sps[0].nal_hrd_cpb_cnt; i--; ) {
+		int initial_cpb_removal_delay = get_uv(&dec->gb, dec->sps[0].initial_cpb_removal_delay_length);
+		int initial_cpb_removal_delay_offset = get_uv(&dec->gb, dec->sps[0].initial_cpb_removal_delay_length);
 		log_dec(dec, "    - initial_cpb_removal_delay: %u\n"
 			"      initial_cpb_removal_delay_offset: %u\n",
 			initial_cpb_removal_delay, initial_cpb_removal_delay_offset);
 	}
-	if (dec->sps.vcl_hrd_cpb_cnt)
+	if (dec->sps[0].vcl_hrd_cpb_cnt)
 		log_dec(dec, "    vcl_hrd_cpbs:\n");
-	for (int i = dec->sps.vcl_hrd_cpb_cnt; i--; ) {
-		int initial_cpb_removal_delay = get_uv(&dec->gb, dec->sps.initial_cpb_removal_delay_length);
-		int initial_cpb_removal_delay_offset = get_uv(&dec->gb, dec->sps.initial_cpb_removal_delay_length);
+	for (int i = dec->sps[0].vcl_hrd_cpb_cnt; i--; ) {
+		int initial_cpb_removal_delay = get_uv(&dec->gb, dec->sps[0].initial_cpb_removal_delay_length);
+		int initial_cpb_removal_delay_offset = get_uv(&dec->gb, dec->sps[0].initial_cpb_removal_delay_length);
 		log_dec(dec, "    - initial_cpb_removal_delay: %u\n"
 			"      initial_cpb_removal_delay_offset: %u\n",
 			initial_cpb_removal_delay, initial_cpb_removal_delay_offset);
@@ -35,14 +35,14 @@ static int parse_pic_timing(Edge264Decoder *dec) {
 	static const char * const ct_type_names[4] = {
 		"progressive", "interlaced", [2 ... 3] = "unknown"};
 	
-	if (dec->sps.nal_hrd_cpb_cnt | dec->sps.vcl_hrd_cpb_cnt) {
-		int cpb_removal_delay = get_uv(&dec->gb, dec->sps.cpb_removal_delay_length);
-		int dpb_output_delay = get_uv(&dec->gb, dec->sps.dpb_output_delay_length);
+	if (dec->sps[0].nal_hrd_cpb_cnt | dec->sps[0].vcl_hrd_cpb_cnt) {
+		int cpb_removal_delay = get_uv(&dec->gb, dec->sps[0].cpb_removal_delay_length);
+		int dpb_output_delay = get_uv(&dec->gb, dec->sps[0].dpb_output_delay_length);
 		log_dec(dec, "    cpb_removal_delay: %u\n"
 			"    dpb_output_delay: %u\n",
 			cpb_removal_delay, dpb_output_delay);
 	}
-	if (dec->sps.pic_struct_present_flag) {
+	if (dec->sps[0].pic_struct_present_flag) {
 		int pic_struct = get_uv(&dec->gb, 4);
 		int NumClockTS = 0x3be95 >> (pic_struct * 2) & 3;
 		log_dec(dec, "    pic_struct: %s (%u)\n",
@@ -68,14 +68,14 @@ static int parse_pic_timing(Edge264Decoder *dec) {
 				}
 			}
 			int tOffset = 0;
-			if (dec->sps.time_offset_length)
-				tOffset = get_uv(&dec->gb, dec->sps.time_offset_length);
+			if (dec->sps[0].time_offset_length)
+				tOffset = get_uv(&dec->gb, dec->sps[0].time_offset_length);
 			log_dec(dec, "      - scan_type: %s (%u)\n"
 				"        discontinuity_flag: %u\n"
 				"        clockTimestamp: \"%02u:%02u:%02u+%u/%u\"\n",
 				ct_type_names[u >> 17], u >> 17,
 				u >> 9 & 1,
-				dec->hH, dec->mM, dec->sS, (u & 0xff) * (dec->sps.num_units_in_tick * (1 + (u >> 16 & 1))) + tOffset, dec->sps.time_scale);
+				dec->hH, dec->mM, dec->sS, (u & 0xff) * (dec->sps[0].num_units_in_tick * (1 + (u >> 16 & 1))) + tOffset, dec->sps[0].time_scale);
 		}
 	}
 	return 0;

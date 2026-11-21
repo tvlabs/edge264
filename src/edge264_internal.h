@@ -402,8 +402,8 @@ typedef struct Edge264Context {
  * _ frames that have been bumped from the DPB for output and are stored for
  *   future retrieval by get_frame have values (1, 1)
  * _ frames yielded by get_frame and waiting to be returned have values (0, 1)
- * Memory management control operations are captured by view_short_term_frames
- * and view_long_term_frames which store the future state of references of each
+ * Memory management control operations are captured by next_short_term_frames
+ * and next_long_term_frames which store the future state of references of each
  * view that will replace the previous one when the current frame is complete.
  * 
  * With MVC, as per spec the bumping process operates independently on
@@ -456,8 +456,7 @@ typedef struct Edge264Decoder {
 	volatile union { uint64_t task_dependencies[16]; u64x2 task_dependencies_v[8]; }; // frames on which each task depends to start
 	union { int8_t taskPics[16]; i8x16 taskPics_v; }; // values of currPic for each task
 	Edge264Task tasks[16];
-	Edge264SeqParameterSet sps;
-	Edge264SeqParameterSet ssps;
+	Edge264SeqParameterSet sps[2]; // [view]
 	Edge264PicParameterSet PPS[4];
 	Edge264Frame out; // frame format, changed along with the fields below only by set_frame_format
 	uint64_t log_base_us; // timestamp of decoder initialization
@@ -493,7 +492,7 @@ typedef struct Edge264Decoder {
 	int8_t is_curr_ref[2]; // [view], nal_ref_idc != 0
 	int8_t is_idr_frame;
 	int8_t is_mmco5_frame; // applied by end_frame to all views
-	int8_t inter_view_ref; // 0..1, inter_view_flag of the base view, 0 while it is absent
+	int8_t inter_view_ref; // 0..1, inter_view_flag of the base view
 	int8_t pic_parameter_set_id[2]; // [view], for detecting new frames
 	int32_t idr_pic_id[2]; // [view], for detecting new frames
 	int32_t pic_order_cnt_lsb[2]; // [view], for detecting new frames
@@ -502,9 +501,9 @@ typedef struct Edge264Decoder {
 	int32_t delta_pic_order_cnt1[2]; // [view], for detecting new frames
 	int64_t frame_top_poc; // POC of the current frame, withheld by get_frame until the frame ends
 	int64_t frame_bottom_poc;
-	union { uint32_t view_short_term_frames[2]; uint64_t view_short_term_frames_l; }; // [view], short-term/non-existing references to apply at end_frame
-	union { uint32_t view_long_term_frames[2]; uint64_t view_long_term_frames_l; }; // [view], long-term/non-existing references to apply at end_frame
-	union { int8_t view_LongTermFrameIdx[2][32]; i8x16 view_LongTermFrameIdx_v[2][2]; }; // [view][idx], to apply at end_frame
+	union { uint32_t next_short_term_frames[2]; uint64_t next_short_term_frames_l; }; // [view], short-term/non-existing references to apply at end_frame
+	union { uint32_t next_long_term_frames[2]; uint64_t next_long_term_frames_l; }; // [view], long-term/non-existing references to apply at end_frame
+	union { int8_t next_LongTermFrameIdx[2][32]; i8x16 next_LongTermFrameIdx_v[2][2]; }; // [view][idx], to apply at end_frame
 } Edge264Decoder;
 
 

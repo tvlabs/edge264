@@ -1830,7 +1830,7 @@ static noinline void CAFUNC(parse_slice_data)
 			if (ctx->mby >= ctx->t.pic_height_in_mbs)
 				break;
 		}
-	} while (CACOND(ctx->mb_skip_run > 0 || !rbsp_end(&ctx->t.gb, 1), !end_of_slice_flag));
+	} while (CACOND(ctx->mb_skip_run > 0 || ctx->t.gb.msb_cache << 1 || bytes_to_end(&ctx->t.gb) < -1, !end_of_slice_flag));
 	
 	// no current macroblock past this point
 	ctx->samples_mb[0] = ctx->samples_mb[1] = ctx->samples_mb[2] = NULL;

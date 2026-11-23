@@ -115,9 +115,6 @@ static int insert_missing_view(Edge264Decoder *dec, int view_id) {
 	return 0;
 }
 
-/**
- * Inserts non-existing frames for a gap in frame_num (8.2.5.2).
- */
 static int insert_gap_frames(Edge264Decoder *dec, Edge264SeqParameterSet *sps, int view_id, int FrameNum) {
 	int ret;
 	// make enough non-reference slots by dereferencing short-term and non-existing frames
@@ -350,7 +347,7 @@ static int new_sequence(Edge264Decoder *dec) {
 
 int ADD_VARIANT(parse_end_of_sequence)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
 	int ret = EBADMSG;
-	if (rbsp_end(&dec->gb, 0)) {
+	if (bytes_to_end(&dec->gb) == 0) {
 		if (new_sequence(dec))
 			return ENOBUFS;
 		ret = 0;
@@ -745,7 +742,7 @@ void *ADD_VARIANT(worker_loop)(void *arg) {
 		if (!c.t.pps.entropy_coding_mode_flag) {
 			c.mb_skip_run = -1;
 			parse_slice_data_cavlc(&c);
-			if (!rbsp_end(&c.t.gb, 1))
+			if (c.t.gb.msb_cache != (size_t)1 << (SIZE_BIT - 1) || bytes_to_end(&c.t.gb) != -1)
 				ret = EBADMSG;
 		} else {
 			// cabac_alignment_one_bit gives a good probability to catch random errors.
@@ -1465,7 +1462,7 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 		int primary_pic_type = get_uv(&dec->gb, 3);
 		log_dec(dec, "  primary_pic_type: %u # %s\n",
 			primary_pic_type, primary_pic_type_names[primary_pic_type]);
-		return print_dec(dec, "  decode_NAL_result: %s\n", rbsp_end(&dec->gb, 1) ? 0 : EBADMSG);
+		return print_dec(dec, "  decode_NAL_result: %s\n", 0);
 	}
 #endif
 
@@ -1494,7 +1491,7 @@ int ADD_VARIANT(parse_nal_unit_header_extension)(Edge264Decoder *dec, Edge264Unr
 			return ADD_VARIANT(parse_slice_layer_without_partitioning)(dec, unref_cb, unref_arg);
 		ret = 0;
 	}
-	return print_dec(dec, "  decode_NAL_result: %s\n", rbsp_end(&dec->gb, 0) ? ret : EBADMSG);
+	return print_dec(dec, "  decode_NAL_result: %s\n", ret);
 }
 
 
@@ -1645,7 +1642,7 @@ int ADD_VARIANT(parse_pic_parameter_set)(Edge264Decoder *dec,  Edge264UnrefCb un
 		pps.constrained_intra_pred_flag, unsup_if(pps.constrained_intra_pred_flag),
 		redundant_pic_cnt_present_flag, unsup_if(redundant_pic_cnt_present_flag));
 	
-	if (!rbsp_end(&dec->gb, 1)) {
+	if (dec->gb.msb_cache != (size_t)1 << (SIZE_BIT - 1)) {
 		pps.transform_8x8_mode_flag = get_u1(&dec->gb);
 		log_dec(dec, "  transform_8x8_mode_flag: %u\n",
 			pps.transform_8x8_mode_flag);
@@ -1660,7 +1657,7 @@ int ADD_VARIANT(parse_pic_parameter_set)(Edge264Decoder *dec,  Edge264UnrefCb un
 	}
 	
 	// decoding errors have more precedence over unsupported features (in case errors enabled them)
-	if (!rbsp_end(&dec->gb, 1))
+	if ((unsigned)(bytes_to_end(&dec->gb) + 2) > 2 || dec->gb.oob)
 		ret = EBADMSG;
 	if (ret == 0)
 		dec->PPS[pic_parameter_set_id] = pps;
@@ -1834,8 +1831,8 @@ static void parse_vui_parameters(Edge264Decoder *dec, Edge264SeqParameterSet *sp
 		int max_bits_per_mb_denom = get_ue16(&dec->gb, 16);
 		if (max_bits_per_mb_denom)
 			log_dec(dec, "    max_bits_per_mb: %u\n", (128 + RawMbBits) / max_bits_per_mb_denom);
-		int log2_max_mv_length_horizontal = get_ue16(&dec->gb, 15);
-		int log2_max_mv_length_vertical = get_ue16(&dec->gb, 15);
+		int log2_max_mv_length_horizontal = get_ue16(&dec->gb, 16);
+		int log2_max_mv_length_vertical = get_ue16(&dec->gb, 16);
 		// we don't enforce MaxDpbFrames here since violating the level is harmless
 		int max_num_reorder_frames = get_ue16(&dec->gb, 16);
 		int max_dec_frame_buffering = get_ue16(&dec->gb, 16);
@@ -2233,7 +2230,7 @@ int ADD_VARIANT(parse_seq_parameter_set)(Edge264Decoder *dec, Edge264UnrefCb unr
 	}
 	
 	// check if the SPS can be committed
-	if (!rbsp_end(&dec->gb, 1))
+	if ((unsigned)(bytes_to_end(&dec->gb) + 2) > 2 || dec->gb.oob)
 		ret = EBADMSG;
 	if (ret == 0) {
 		// bump all frames and clear the decoder if the frame format changes

@@ -111,14 +111,13 @@ static int parse_pan_scan_rect(Edge264Decoder *dec) {
 typedef int (*SEI_Parser)(Edge264Decoder *dec);
 int ADD_VARIANT(parse_sei)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg)
 {
-	// FIXME reduce array size to minimum!
-	static const char * const payloadType_names[206] = {
-		[0 ... 205] = "Unknown",
+	static const char * const payloadType_names[4] = {
 		[0] = "Buffering period",
 		[1] = "Picture timing",
 		[2] = "Pan-scan rectangle",
+		[3] = "Unknown",
 	};
-	static const SEI_Parser parse_sei_message[206] = {
+	static const SEI_Parser parse_sei_message[3] = {
 		[0] = parse_buffering_period,
 		[1] = parse_pic_timing,
 		[2] = parse_pan_scan_rect,
@@ -127,12 +126,8 @@ int ADD_VARIANT(parse_sei)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *u
 	if (print_dec(dec, "  sei_messages:\n", 0))
 		return ENOTSUP;
 	int nal_ret = 0;
-	// not a loop on rbsp_end since must also stop when we cross end
-	while (dec->gb.msb_cache << 1 ||
-		(dec->gb.lsb_cache & (dec->gb.lsb_cache - 1)) ||
-		dec->gb.cpb_off < 0) // if cpb_off >= 0 then all future refills will yield 0
-	{
-		int byte, payloadType = 0, payloadSize = 0;
+	while (bytes_to_end(&dec->gb) < -1) {
+		unsigned byte, payloadType = 0, payloadSize = 0;
 		do {
 			byte = get_uv(&dec->gb, 8);
 			payloadType += byte;
@@ -142,23 +137,17 @@ int ADD_VARIANT(parse_sei)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *u
 			payloadSize += byte;
 		} while (byte == 255);
 		log_dec(dec, "  - payloadType: %s (%u)\n",
-			payloadType_names[payloadType], payloadType);
+			payloadType_names[minu(payloadType, 3)], payloadType);
 		Edge264GetBits start = dec->gb;
 		int sei_ret = ENOTSUP;
-		if (payloadType <= 205 && parse_sei_message[payloadType])
+		if (payloadType < 3 && parse_sei_message[payloadType])
 			sei_ret = parse_sei_message[payloadType](dec);
-		sei_ret = print_dec(dec, "    parse_SEI_result: %s\n", sei_ret);
+		sei_ret = print_dec(dec, "    parse_SEI_result: %s\n", dec->gb.oob ? EBADMSG : sei_ret);
 		if (sei_ret == EBADMSG)
 			nal_ret = EBADMSG;
-		if (sei_ret) {
-			dec->gb = start;
-			while (payloadSize-- > 0)
-				get_uv(&dec->gb, 8);
-		} else {
-			int skip = (SIZE_BIT - 1 - ctz(dec->gb.lsb_cache)) & 7;
-			if (skip)
-				get_uv(&dec->gb, skip);
-		}
+		dec->gb = start;
+		while (bytes_to_end(&dec->gb) < 0 && payloadSize-- > 0)
+			get_uv(&dec->gb, 8);
 	}
-	return rbsp_end(&dec->gb, 1) ? nal_ret : EBADMSG;
+	return dec->gb.msb_cache == (size_t)1 << (SIZE_BIT - 1) && bytes_to_end(&dec->gb) == -1 ? nal_ret : EBADMSG;
 }

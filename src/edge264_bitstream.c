@@ -126,7 +126,11 @@ static noinline unsigned get_uv(Edge264GetBits *gb, int v) {
 // Parses a Exp-Golomb code in one read, up to 2^16-2 (2^32-2 on 64-bit machines)
 static noinline unsigned get_ue16(Edge264GetBits *gb, unsigned upper) {
 	int v = clz(gb->msb_cache | (size_t)1 << (SIZE_BIT / 2)) * 2 + 1; // [1..SIZE_BIT-1]
-	int ret = minu((gb->msb_cache >> (SIZE_BIT - v)) - 1, upper);
+	unsigned ret = (gb->msb_cache >> (SIZE_BIT - v)) - 1;
+	if (ret > upper) {
+		gb->oob = 1;
+		ret = 0;
+	}
 	gb->msb_cache = shld(gb->lsb_cache, gb->msb_cache, v);
 	if (gb->lsb_cache <<= v)
 		return ret;
@@ -137,7 +141,11 @@ static noinline unsigned get_ue16(Edge264GetBits *gb, unsigned upper) {
 static noinline int get_se16(Edge264GetBits *gb, int lower, int upper) {
 	int v = clz(gb->msb_cache | (size_t)1 << (SIZE_BIT / 2)) * 2 + 1; // [1..SIZE_BIT-1]
 	unsigned ue = (gb->msb_cache >> (SIZE_BIT - v)) - 1;
-	int ret = mins(maxs((ue & 1) ? (ue >> 1) + 1 : -(ue >> 1), lower), upper);
+	int ret = (ue & 1) ? (ue >> 1) + 1 : -(ue >> 1);
+	if ((unsigned)ret - lower > (unsigned)upper - lower) {
+		gb->oob = 1;
+		ret = 0;
+	}
 	gb->msb_cache = shld(gb->lsb_cache, gb->msb_cache, v);
 	if (gb->lsb_cache <<= v)
 		return ret;
@@ -151,7 +159,12 @@ static noinline int get_se16(Edge264GetBits *gb, int lower, int upper) {
 		gb->msb_cache = shld(gb->lsb_cache, gb->msb_cache, leadingZeroBits);
 		if (!(gb->lsb_cache <<= leadingZeroBits))
 			refill(gb, 0);
-		return minu(get_uv(gb, leadingZeroBits + 1) - 1, upper);
+		unsigned ret = get_uv(gb, leadingZeroBits + 1) - 1;
+		if (ret > upper) {
+			gb->oob = 1;
+			ret = 0;
+		}
+		return ret;
 	}
 
 	static noinline int get_se32(Edge264GetBits *gb, int lower, int upper) {
@@ -160,7 +173,12 @@ static noinline int get_se16(Edge264GetBits *gb, int lower, int upper) {
 		if (!(gb->lsb_cache <<= leadingZeroBits))
 			refill(gb, 0);
 		unsigned ue = get_uv(gb, leadingZeroBits + 1) - 1;
-		return mins(maxs(ue & 1 ? (ue >> 1) + 1 : -(ue >> 1), lower), upper);
+		int ret = ue & 1 ? (ue >> 1) + 1 : -(ue >> 1);
+		if ((unsigned)ret - lower > (unsigned)upper - lower) {
+			gb->oob = 1;
+			ret = 0;
+		}
+		return ret;
 	}
 #endif
 

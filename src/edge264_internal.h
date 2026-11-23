@@ -111,9 +111,10 @@ typedef int32_t i32x16 __attribute__((vector_size(64))); // for initialization o
  */
 typedef struct {
 	const uint8_t *end; // first byte past end of buffer, capped to 001 or 000 sequence when detected
-	ptrdiff_t cpb_off; // CPB offset relative to end (CPB = end + cpb_off)
+	ptrdiff_t cpb_off; // CPB offset relative to end (CPB = end + cpb_off), positive when overreading
 	union { size_t lsb_cache; size_t range; };
 	union { size_t msb_cache; size_t offset; };
+	int oob; // set when get_ue/get_se read an out-of-bounds value (returned as 0)
 } Edge264GetBits;
 
 
@@ -1298,12 +1299,8 @@ static always_inline u8x16 pack_absMvd(i16x8 a) {
 	i16x8 x = broadcast32(a, 0);
 	return abs8(packs16(x, x));
 }
-static always_inline int rbsp_end(Edge264GetBits *gb, int trailing_bit) {
-	int bits_to_end = -(int)gb->cpb_off * 8 + SIZE_BIT * 2 - 1 - ctz(gb->lsb_cache) - trailing_bit;
-	// all bits after trailing set bit must be zero AND there must be 0-7 bits left before end (0 for no trailing bit)
-	return gb->msb_cache == (size_t)trailing_bit << (SIZE_BIT - 1) &&
-	       (gb->lsb_cache & (gb->lsb_cache - 1)) == 0 &&
-	       (unsigned)bits_to_end <= 7 * trailing_bit;
+static always_inline ptrdiff_t bytes_to_end(Edge264GetBits *gb) {
+	return gb->cpb_off - ((SIZE_BIT * 2 + 6 - ctz(gb->lsb_cache)) >> 3);
 }
 #ifdef __BMI2__ // FIXME and not AMD pre-Zen3
 	#include <immintrin.h>

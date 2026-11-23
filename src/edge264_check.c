@@ -535,8 +535,8 @@ static void test(const char *name, Edge264LogCb log_cb, uint32_t target) {
 	const uint8_t *ref[2] = {yuv[0], yuv[1]};
 	const uint8_t *ref_end[2] = {yuv[0] + yuv_size[0], yuv[1] + yuv_size[1]};
 	int yuv_fail = 0;
-	const uint8_t *nal = m + 3 + (m[2] == 0); // skip the [0]001 delimiter
 	const uint8_t *end = m + file_size;
+	const uint8_t *nal = edge264_find_start_code(m, end, 0) + 3; // skip the [0]001 delimiter
 
 	Edge264Decoder *d = edge264_alloc(0, log_cb, NULL, 0, NULL, NULL, NULL);
 	ASSERT(d != NULL, "%s: cannot allocate decoder\n", name);
@@ -630,6 +630,10 @@ int main(int argc, char *argv[]) {
 	test("tests/bumping", NULL, 0x7cc6630a);
 	test("tests/bumping-mvc", NULL, 0x92813ce0);
 	test("tests/level-violations", NULL, 0x89855cf7);
+	test("tests/sei-payloadtype-oob", log_pass, 0x5afb0e05);
+	test("tests/sei-short-payload", log_pass, 0x768d4ee9);
+	test("tests/reader-overrun", log_pass, 0x3273e25c);
+	test("tests/subset-sps-truncated", log_pass, 0xd63c3ea0);
 	test("conformance/AVCv1/AUD_MW_E", NULL, 0x7c4f9ffe);
 	test("conformance/AVCv1/BA1_FT_C", NULL, 0x420267fc);
 	test("conformance/AVCv1/BA1_Sony_D", NULL, 0x12819dd0);

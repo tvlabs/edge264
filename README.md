@@ -383,6 +383,9 @@ Bug fixes should preferably provide test streams that can demonstrate fixing sai
 | A frame allocator putting pic/mb allocs at start/end of a page boundary |  |  |
 | Two escape sequences in a single refill (ex. from a Picture timing SEI message) |  |  |
 | All supported NAL types with wrong omission or insertion of trailing bit |  |  |
+| An SEI message with payloadType 206, past the parsed types (logs variant) | All OK, no out-of-bounds read | sei-payloadtype-oob |
+| A pic_timing SEI with a payload byte its parser does not read (logs variant) | All OK | sei-short-payload |
+| Damaged NALs leaving the bit reader hundreds of MB past their end | 1 error, no overflow when counting the bits left | reader-overrun |
 
 | Parameter sets tests | Expected | Test files |
 | --- | --- | --- |
@@ -441,6 +444,7 @@ Bug fixes should preferably provide test streams that can demonstrate fixing sai
 | Two views with differing mmco5 | All OK, mmco5 applies to both views, which keep pairing (E6) | bumping-mvc |
 | mmco5 in the base view with a non-reference non-base view, then an access unit missing the non-base view | All OK, check output samples | mvc-mmco5-absent-view |
 | An SSPS and non-base P slices without any SPS or base view | All OK, 1 frame of a gray base view and a gray non-base view | mvc-baseless-dependent |
+| 400 SSPS cut short by 3 bytes | 400 errors, without looping on the counts of the MVC extension | subset-sps-truncated |
 
 | Error recovery tests | Expected | Test files |
 | --- | --- | --- |

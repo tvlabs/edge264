@@ -333,6 +333,9 @@ Bug fixes should preferably provide test streams that can demonstrate fixing sai
 | Horizontal/vertical cropping leaving zero space | All OK, 1x1 frames | zero-cropping |
 | P/B slice with nal_unit_type=5 or max_num_ref_frames=0 | All OK, decoded as I slices (7.4.3) | no-refs-P-B-slice |
 | A B slice without references after an I slice of the same frame | 1 error (the B slice is skipped), its macroblock concealed gray whatever the initial buffer contents | self-referencing-slice |
+| A base-view P slice with modification_of_pic_nums_idc 5 (MVC only) after an I slice of the same frame | All OK, the idc clamped to 0, predicting from the previous frame rather than itself | reflist-view-idc-base |
+| A base-view P slice moving a long-term reference while there is none, after an I slice of the same frame | All OK, falling back to the previous frame rather than itself | reflist-missing-lref |
+| long_term_frame_idx=5 with max_num_ref_frames=0, then an SPS with 2 refs unmarking long_term_pic_num 0 | All OK, the index clamped to 0, check output samples | mmco-zero-max-refs |
 | IDR slice with frame_num>0 | All OK, clamped to 0 | pos-frame-num-idr |
 | A ref that must bump out higher POCs to enter DPB (C.4.5.2) | All OK, the late ref is dropped rather than output out of order | poc-out-of-order |
 | MMCO5 in both views of an MVC stream, keeping views paired | All OK, 3 frame pairs | mvc-mmco5-pairing |
@@ -340,6 +343,7 @@ Bug fixes should preferably provide test streams that can demonstrate fixing sai
 | Bumping process coverage for MVC | All OK, check output order and pairing | bumping-mvc |
 | Streams violating level limits (picture size, max_num_ref_frames, DPB size, reordering) | 1 unsupp, 2 errors, check output order | level-violations |
 | A fuzzed stream with delta_pic_order_cnt_bottom near -2**31, a frame format change and self-referencing B frames, from edge264-mvc | 5 unsupp, 43 errors, no signed overflow nor read of uninitialized macroblocks | poc-overflow |
+| A P slice with abs_diff_pic_num_minus1 = 2**31-1, from edge264-mvc | All OK, the value clamped to 0, no signed overflow | reflist-num-overflow |
 | Two ref frames with the same frame_num but differing POC, then a third frame referencing both |  |  |
 | Gap in frame_num while gaps_in_frame_num_value_allowed_flag=0 |  |  |
 | Stream starting with non-IDR I frame |  |  |

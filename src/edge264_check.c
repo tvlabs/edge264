@@ -635,12 +635,16 @@ int main(int argc, char *argv[]) {
 	test("tests/reader-overrun", log_pass, 0x3273e25c);
 	test("tests/subset-sps-truncated", log_pass, 0xd63c3ea0);
 	test("tests/self-referencing-slice", NULL, 0xcba8ff49);
+	test("tests/reflist-view-idc-base", NULL, 0x3076dbc6);
+	test("tests/reflist-missing-lref", NULL, 0x3076dbc6);
+	test("tests/mmco-zero-max-refs", NULL, 0xc9a1af75);
 	test("tests/no-refs-P-B-slice", NULL, 0x435cd82c);
 	test("tests/mvc-unpaired-livelock", NULL, 0x4f727c02);
 	test("tests/two-view-storage", NULL, 0x30d3b32f);
 	test("tests/mvc-gop16-dpb-cabac", NULL, 0xd56bafff);
 	test("tests/mvc-gop16-dpb-cavlc", NULL, 0xd10b501b);
 	test("tests/poc-overflow", NULL, 0xc9e0a015);
+	test("tests/reflist-num-overflow", log_pass, 0xcb70c44a);
 	test("tests/interview-colocated", NULL, 0x68416bb9);
 	test("tests/long-subset-sps", log_pass, 0x07febd04);
 	test("conformance/AVCv1/AUD_MW_E", NULL, 0x7c4f9ffe);

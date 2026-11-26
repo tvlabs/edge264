@@ -871,7 +871,7 @@ static void parse_dec_ref_pic_marking(Edge264Decoder *dec, Edge264SeqParameterSe
 			int target = currPic, FrameNum = 0, long_term_frame_idx = 0;
 			if (10 & 1 << memory_management_control_operation) { // 1 or 3
 				// target and dereference a given short-term or non-existing frame
-				FrameNum = dec->FrameNums[currPic] - 1 - get_ue32(&dec->gb, 4294967294);
+				FrameNum = dec->FrameNums[currPic] - 1 - get_ue32(&dec->gb, (1 << sps->log2_max_frame_num) - 1);
 				for (uint64_t r = short_term_frames; r; r &= r - 1) {
 					int j = __builtin_ctzll(r);
 					if (dec->FrameNums[j] == FrameNum) {
@@ -882,7 +882,7 @@ static void parse_dec_ref_pic_marking(Edge264Decoder *dec, Edge264SeqParameterSe
 				}
 			}
 			if (92 & 1 << memory_management_control_operation) { // 2 or 3 or 4 or 6
-				long_term_frame_idx = get_ue16(&dec->gb, sps->max_num_ref_frames - (memory_management_control_operation != 4));
+				long_term_frame_idx = get_ue16(&dec->gb, maxs(sps->max_num_ref_frames - (memory_management_control_operation != 4), 0));
 				int up = (memory_management_control_operation == 4) ? INT_MAX : long_term_frame_idx;
 				// dereference one or many long-term frames
 				for (uint64_t r = long_term_frames & ~short_term_frames; r; r &= r - 1) {
@@ -1077,12 +1077,12 @@ static int parse_ref_pic_list_modification(Edge264Decoder *dec, Edge264SeqParame
 		unsigned picNumLX = (t->field_pic_flag) ? dec->FrameNums[currPic] * 2 + 1 : dec->FrameNums[currPic];
 		if (get_u1(&dec->gb)) { // ref_pic_list_modification_flag
 			log_dec(dec, "  ref_pic_list_modifications_l%u: [", l);
-			for (int refIdx = 0, modification_of_pic_nums_idc; (modification_of_pic_nums_idc = get_ue16(&dec->gb, 5)) != 3 && refIdx < 32; refIdx++) {
-				int num = get_ue32(&dec->gb, 4294967294);
+			for (int refIdx = 0, modification_of_pic_nums_idc; (modification_of_pic_nums_idc = get_ue16(&dec->gb, dec->nal_unit_type == 20 ? 5 : 3)) != 3 && refIdx < 32; refIdx++) {
+				int num = get_ue32(&dec->gb, (1 << (sps->log2_max_frame_num + t->field_pic_flag)) - 1);
 				log_dec(dec, "[\"%s\",%+d],",
 					modification_of_pic_nums_idc < 2 ? "sref" : modification_of_pic_nums_idc == 2 ? "lref" : "view",
 					modification_of_pic_nums_idc % 4 == 0 ? -num - 1 : num + (modification_of_pic_nums_idc != 2));
-				int pic = dec->currPic[0]; // for modification_of_pic_nums_idc == 4 and 5
+				int pic = dec->nal_unit_type == 20 ? dec->currPic[0] : -1; // inter-view ref for idc 4 and 5, -1 (fallback) on empty masks of base views
 				if (modification_of_pic_nums_idc < 2) {
 					picNumLX = (modification_of_pic_nums_idc == 0) ? picNumLX - (num + 1) : picNumLX + (num + 1);
 					unsigned MaskFrameNum = (1 << sps->log2_max_frame_num) - 1;

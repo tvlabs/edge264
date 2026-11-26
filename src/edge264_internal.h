@@ -1344,7 +1344,7 @@ static always_inline unsigned ready_tasks(Edge264Decoder *dec) {
 	return ready;
 }
 static inline unsigned dpb_frames(Edge264Decoder *dec, int view) {
-	return dec->prev_short_term_frames[view] | dec->prev_long_term_frames[view] | dec->to_get_frames[view] & ~dec->output_frames[view];
+	return dec->next_short_term_frames[view] | dec->next_long_term_frames[view] | dec->to_get_frames[view] & ~dec->output_frames[view];
 }
 static inline unsigned unavail_frames(Edge264Decoder *dec, int view) {
 	return dec->prev_short_term_frames[view] | dec->prev_long_term_frames[view] | dec->to_get_frames[view] | dec->output_frames[view];

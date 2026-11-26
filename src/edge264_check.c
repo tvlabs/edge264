@@ -629,7 +629,7 @@ int main(int argc, char *argv[]) {
 	test("tests/mvc-baseless-dependent", NULL, 0x8afb4803);
 	test("tests/bumping", NULL, 0x7cc6630a);
 	test("tests/bumping-mvc", NULL, 0x92813ce0);
-	test("tests/level-violations", NULL, 0x89855cf7);
+	test("tests/level-violations", NULL, 0xa409788d);
 	test("tests/sei-payloadtype-oob", log_pass, 0x5afb0e05);
 	test("tests/sei-short-payload", log_pass, 0x768d4ee9);
 	test("tests/reader-overrun", log_pass, 0x3273e25c);

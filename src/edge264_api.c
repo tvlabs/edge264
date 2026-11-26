@@ -320,6 +320,12 @@ int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *e
 	}
 	int ret = parser(dec, unref_cb, unref_arg);
 	// printf("nal_unit_type=%d, ret=%d\n\n", dec->nal_unit_type, ret);
+	assert(__builtin_popcount(dec->next_short_term_frames[0] | dec->next_long_term_frames[0]) <= maxs(dec->sps[0].max_num_ref_frames, 1));
+	assert(__builtin_popcount(dec->next_short_term_frames[1] | dec->next_long_term_frames[1]) <= maxs(dec->sps[1].max_num_ref_frames, 1));
+	assert(__builtin_popcount(dec->to_get_frames[0] & ~dec->output_frames[0]) <= dec->sps[0].max_num_reorder_frames);
+	assert(__builtin_popcount(dec->to_get_frames[1] & ~dec->output_frames[1]) <= dec->sps[1].max_num_reorder_frames);
+	assert(__builtin_popcount(dpb_frames(dec, 0)) <= dec->sps[0].max_dec_frame_buffering);
+	assert(__builtin_popcount(dpb_frames(dec, 1)) <= dec->sps[1].max_dec_frame_buffering);
 	if (ret != ENOBUFS && dec->nal_unit_type != 14)
 		dec->inter_view_flag = 1; // inferred without prefix NAL (G.7.4.1.1)
 	

@@ -116,6 +116,7 @@ Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg,
 	dec->prevFrameId = UINT_MAX; // wraps to 0 for the first frame
 	dec->inter_view_flag = 1;
 	dec->inter_view_ref = 1;
+	dec->base_views = UINT64_MAX;
 	dec->frame_top_poc = dec->frame_bottom_poc = INT64_MIN;
 	dec->last_output_poc = INT64_MIN;
 	dec->taskPics_v = set8(-1);
@@ -231,7 +232,7 @@ void edge264_flush(Edge264Decoder *dec) {
 		return;
 	if (dec->n_threads)
 		pthread_mutex_lock(&dec->lock);
-	dec->to_get_frames_l = dec->output_frames_l = 0; // discard all frames rather than outputting them
+	dec->to_get_frames = dec->output_frames = 0; // discard all frames rather than outputting them
 	dec->frame_top_poc = INT64_MIN; // and skip end_frame
 	new_sequence(dec);
 	if (dec->n_threads)
@@ -320,12 +321,12 @@ int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *e
 	}
 	int ret = parser(dec, unref_cb, unref_arg);
 	// printf("nal_unit_type=%d, ret=%d\n\n", dec->nal_unit_type, ret);
-	assert(__builtin_popcount(dec->next_short_term_frames[0] | dec->next_long_term_frames[0]) <= maxs(dec->sps[0].max_num_ref_frames, 1));
-	assert(__builtin_popcount(dec->next_short_term_frames[1] | dec->next_long_term_frames[1]) <= maxs(dec->sps[1].max_num_ref_frames, 1));
-	assert(__builtin_popcount(dec->to_get_frames[0] & ~dec->output_frames[0]) <= dec->sps[0].max_num_reorder_frames);
-	assert(__builtin_popcount(dec->to_get_frames[1] & ~dec->output_frames[1]) <= dec->sps[1].max_num_reorder_frames);
-	assert(__builtin_popcount(dpb_frames(dec, 0)) <= dec->sps[0].max_dec_frame_buffering);
-	assert(__builtin_popcount(dpb_frames(dec, 1)) <= dec->sps[1].max_dec_frame_buffering);
+	assert(__builtin_popcountll((dec->next_short_term_frames | dec->next_long_term_frames) & dec->base_views) <= maxs(dec->max_num_ref_frames[0], 1));
+	assert(__builtin_popcountll((dec->next_short_term_frames | dec->next_long_term_frames) & ~dec->base_views) <= maxs(dec->max_num_ref_frames[1], 1));
+	assert(__builtin_popcountll(dec->to_get_frames & ~dec->output_frames & dec->base_views) <= dec->sps[0].max_num_reorder_frames);
+	assert(__builtin_popcountll(dec->to_get_frames & ~dec->output_frames & ~dec->base_views) <= dec->sps[1].max_num_reorder_frames);
+	assert(__builtin_popcountll(dpb_frames(dec, 0)) <= dec->sps[0].max_dec_frame_buffering);
+	assert(__builtin_popcountll(dpb_frames(dec, 1)) <= dec->sps[1].max_dec_frame_buffering);
 	if (ret != ENOBUFS && dec->nal_unit_type != 14)
 		dec->inter_view_flag = 1; // inferred without prefix NAL (G.7.4.1.1)
 	
@@ -347,14 +348,14 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out, int borrow) {
 
 	// find lowest to-output POC, excluding current frame, and dropping out-of-order frames
 	int64_t lowest_poc = INT64_MAX;
-	for (uint64_t o = dec->to_get_frames_l; o; o &= o - 1) {
+	for (uint64_t o = dec->to_get_frames; o; o &= o - 1) {
 		int pic = __builtin_ctzll(o);
 		int64_t poc = dec->FieldOrderCnt[pic][0];
 		if (poc == dec->frame_top_poc)
 			continue;
-		if (poc < dec->last_output_poc && dec->output_frames_l & 1ull << pic && dec->next_deblock_addr[pic] == INT_MAX) {
-			dec->to_get_frames_l &= ~(1ull << pic);
-			dec->output_frames_l &= ~(1ull << pic);
+		if (poc < dec->last_output_poc && dec->output_frames & 1ull << pic && dec->next_deblock_addr[pic] == INT_MAX) {
+			dec->to_get_frames &= ~(1ull << pic);
+			dec->output_frames &= ~(1ull << pic);
 		} else if (poc < lowest_poc) {
 			lowest_poc = poc;
 		}
@@ -362,17 +363,18 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out, int borrow) {
 
 	// select bumped/non-bumped frames matching this POC
 	int pics[2] = {-1, -1};
-	for (uint64_t o = dec->to_get_frames_l; o; o &= o - 1) {
-		int pic = __builtin_ctzll(o);
-		if (dec->FieldOrderCnt[pic][0] == lowest_poc)
-			pics[pic >> 5] = pic;
+	for (uint64_t o = dec->to_get_frames; o; o &= o - 1) {
+		int pic = __builtin_ctzll(o), v = ~dec->base_views >> pic & 1;
+		// on ties take the oldest frame
+		if (dec->FieldOrderCnt[pic][0] == lowest_poc && (pics[v] < 0 || (int32_t)(dec->FrameIds[pic] - dec->FrameIds[pics[v]]) < 0))
+			pics[v] = pic;
 	}
 
 	// output if pic0 or pic1 is set and all of them are bumped and fully decoded
 	int pic0 = pics[0], pic1 = pics[1], res = ENOMSG;
 	if ((pic0 >= 0 || pic1 >= 0) &&
-		!(pic0 >= 0 && (~dec->output_frames_l >> pic0 & 1 || dec->next_deblock_addr[pic0] != INT_MAX)) &&
-		!(pic1 >= 0 && (~dec->output_frames_l >> pic1 & 1 || dec->next_deblock_addr[pic1] != INT_MAX)))
+		!(pic0 >= 0 && (~dec->output_frames >> pic0 & 1 || dec->next_deblock_addr[pic0] != INT_MAX)) &&
+		!(pic1 >= 0 && (~dec->output_frames >> pic1 & 1 || dec->next_deblock_addr[pic1] != INT_MAX)))
 	{
 		dec->last_output_poc = lowest_poc;
 		memcpy(out, &dec->out, sizeof(*out)); // GCC-14 crashes on dec->out = format
@@ -383,16 +385,16 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out, int borrow) {
 		int leftC = dec->sps[0].chroma_format_idc == 1 ? left >> 1 : left;
 		int offC = dec->plane_size_Y + topC * dec->out.stride_C + (dec->out.bit_depth_C == 8 ? leftC : leftC << 1);
 		if (pic0 >= 0) {
-			assert(dec->to_get_frames_l & dec->output_frames_l & 1ull << pic0);
-			dec->to_get_frames_l &= ~(1ull << pic0);
+			assert(dec->to_get_frames & dec->output_frames & 1ull << pic0);
+			dec->to_get_frames &= ~(1ull << pic0);
 			out->samples[0] = dec->samples_buffers[pic0] + offY;
 			out->samples[1] = dec->samples_buffers[pic0] + offC;
 			out->samples[2] = dec->samples_buffers[pic0] + offC + (dec->out.stride_C >> 1);
 			out->FrameId = dec->FrameIds[pic0];
 		}
 		if (pic1 >= 0) {
-			assert(dec->to_get_frames_l & dec->output_frames_l & 1ull << pic1);
-			dec->to_get_frames_l &= ~(1ull << pic1);
+			assert(dec->to_get_frames & dec->output_frames & 1ull << pic1);
+			dec->to_get_frames &= ~(1ull << pic1);
 			out->samples_mvc[0] = dec->samples_buffers[pic1] + offY;
 			out->samples_mvc[1] = dec->samples_buffers[pic1] + offC;
 			out->samples_mvc[2] = dec->samples_buffers[pic1] + offC + (dec->out.stride_C >> 1);
@@ -404,7 +406,7 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out, int borrow) {
 		out->display_poc = lowest_poc;
 		res = 0;
 		if (!borrow)
-			dec->output_frames_l &= ~(1ull << pic0 | 1ull << pic1);
+			dec->output_frames &= ~(1ull << pic0 | 1ull << pic1);
 	}
 	if (dec->n_threads)
 		pthread_mutex_unlock(&dec->lock);
@@ -415,5 +417,5 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out, int borrow) {
 
 void edge264_return_frame(Edge264Decoder *dec, uintptr_t return_arg) {
 	if (dec != NULL)
-		dec->output_frames_l &= ~(1ull << (return_arg & 63) | 1ull << (return_arg >> 8 & 63));
+		dec->output_frames &= ~(1ull << (return_arg & 63) | 1ull << (return_arg >> 8 & 63));
 }

@@ -410,7 +410,8 @@ typedef struct Edge264Context {
  * With MVC, as per spec the bumping process operates independently on
  * left&right views, so output status is tracked per view. edge264_get_frame
  * simply takes the next pair of bumped frames with the lowest POC. Base views
- * are allocated in slots 0..31 and non-base views in slots 32..63.
+ * are allocated in slots 0..31 and non-base views in slots 32..63., and
+ * max_num_ref_frames is capped at 8 so they never starve.
  * With multithreading, a frame being in DPB or bumped is independent from its
  * decoding state. It may be bumped even before starting to decode. However it
  * must be complete to be yielded by get_frame.
@@ -422,7 +423,7 @@ typedef struct Edge264Context {
  * storing frames. Hitting any of these limits will trigger ENOBUFS to block
  * until a frame slot is freed:
  * _ number of frames in the DPB (max_dec_frame_buffering)
- * _ number of allocated frames (32 per view)
+ * _ number of slots of each view (base_views)
  */
 typedef int (*Parser)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
 typedef struct Edge264Decoder {
@@ -470,10 +471,11 @@ typedef struct Edge264Decoder {
 	int8_t hH; // last decoded timestamp hours, 0..23
 	int8_t mM; // last decoded timestamp minutes, 0..59
 	int8_t sS; // last decoded timestamp seconds, 0..59
-	int8_t is_mvc; // 0..1, set when any non-base view is received in the current sequence
-	union { uint32_t to_get_frames[2]; uint64_t to_get_frames_l; }; // [view], bitfield for frames that have not been returned by get_frame yet
-	union { uint32_t output_frames[2]; uint64_t output_frames_l; }; // [view], bitfield for frames that have been bumped for output and not returned yet
-	union { uint32_t erroneous_frames[2]; uint64_t erroneous_frames_l; }; // [view], bitfield for frames with concealed macroblocks or inferred from a frame_num gap
+	int8_t max_num_ref_frames[2]; // 0..16 per view, from SPS and SSPS, capped at 8 with MVC so that each view fits in 32 slots
+	uint64_t base_views; // static positions of base (vs non-base) slots, lower 32 bits when MVC is detected
+	uint64_t to_get_frames; // bitfield for frames that have not been returned by get_frame yet
+	uint64_t output_frames; // bitfield for frames that have been bumped for output and not returned yet
+	uint64_t erroneous_frames; // bitfield for frames with concealed macroblocks or inferred from a frame_num gap
 	int64_t last_output_poc; // POC of the last frame returned by get_frame, frames below it are dropped
 	uint32_t FrameIds[64]; // unique identifiers for each frame, incremented in decoding order
 	int32_t FrameNums[64]; // signed to be used along FieldOrderCnt in initial reference ordering
@@ -484,8 +486,8 @@ typedef struct Edge264Decoder {
 	// GOP scope
 	int32_t PrevRefFrameNum[2]; // one per view
 	int32_t prevPicOrderCnt[2]; // one per view, could be merged but code would be more complex
-	union { uint32_t prev_short_term_frames[2]; uint64_t prev_short_term_frames_l; }; // [view], bitfield for indices of short-term/non-existing references before decoding current view
-	union { uint32_t prev_long_term_frames[2]; uint64_t prev_long_term_frames_l; }; // [view], bitfield for indices of long-term/non-existing references before decoding current view
+	uint64_t prev_short_term_frames; // bitfield for indices of short-term/non-existing references before decoding current view
+	uint64_t prev_long_term_frames; // bitfield for indices of long-term/non-existing references before decoding current view
 	union { int8_t prev_LongTermFrameIdx[64]; i8x16 prev_LongTermFrameIdx_v[4]; }; // values before decoding current view
 	
 	// frame scope
@@ -502,9 +504,9 @@ typedef struct Edge264Decoder {
 	int32_t delta_pic_order_cnt1[2]; // [view], for detecting new frames
 	int64_t frame_top_poc; // POC of the current frame, withheld by get_frame until the frame ends
 	int64_t frame_bottom_poc;
-	union { uint32_t next_short_term_frames[2]; uint64_t next_short_term_frames_l; }; // [view], short-term/non-existing references to apply at end_frame
-	union { uint32_t next_long_term_frames[2]; uint64_t next_long_term_frames_l; }; // [view], long-term/non-existing references to apply at end_frame
-	union { int8_t next_LongTermFrameIdx[2][32]; i8x16 next_LongTermFrameIdx_v[2][2]; }; // [view][idx], to apply at end_frame
+	uint64_t next_short_term_frames; // short-term/non-existing references to apply at end_frame
+	uint64_t next_long_term_frames; // long-term/non-existing references to apply at end_frame
+	union { int8_t next_LongTermFrameIdx[64]; i8x16 next_LongTermFrameIdx_v[4]; }; // to apply at end_frame
 } Edge264Decoder;
 
 
@@ -1343,11 +1345,11 @@ static always_inline unsigned ready_tasks(Edge264Decoder *dec) {
 	}
 	return ready;
 }
-static inline unsigned dpb_frames(Edge264Decoder *dec, int view) {
-	return dec->next_short_term_frames[view] | dec->next_long_term_frames[view] | dec->to_get_frames[view] & ~dec->output_frames[view];
+static inline uint64_t dpb_frames(Edge264Decoder *dec, int view) {
+	return (dec->next_short_term_frames | dec->next_long_term_frames | dec->to_get_frames & ~dec->output_frames) & (dec->base_views ^ -view);
 }
-static inline unsigned unavail_frames(Edge264Decoder *dec, int view) {
-	return dec->prev_short_term_frames[view] | dec->prev_long_term_frames[view] | dec->to_get_frames[view] | dec->output_frames[view];
+static inline uint64_t unavail_frames(Edge264Decoder *dec) {
+	return dec->prev_short_term_frames | dec->prev_long_term_frames | dec->to_get_frames | dec->output_frames;
 }
 static inline uint64_t depended_frames(Edge264Decoder *dec) {
 	u64x2 a = dec->task_dependencies_v[0] | dec->task_dependencies_v[1] | dec->task_dependencies_v[2] | dec->task_dependencies_v[3] |
@@ -1386,7 +1388,8 @@ static const char *ret_to_str(int ret) {
 		if (dec->log_pos < sizeof(dec->log_buf))\
 			dec->log_pos += snprintf(dec->log_buf + dec->log_pos, sizeof(dec->log_buf) - dec->log_pos, __VA_ARGS__);}
 	static noinline int print_dec(Edge264Decoder *dec, const char *suffix, int ret) {
-		int pos = dec->log_pos + snprintf(dec->log_buf + dec->log_pos, sizeof(dec->log_buf) - dec->log_pos, suffix, ret_to_str(ret));
+		int pos = minu(dec->log_pos, sizeof(dec->log_buf) - 1); // log_dec leaves log_pos past log_buf on truncation
+		pos += snprintf(dec->log_buf + pos, sizeof(dec->log_buf) - pos, suffix, ret_to_str(ret));
 		dec->log_pos = 0;
 		if (pos >= sizeof(dec->log_buf))
 			ret = ret ?: ENOTSUP;

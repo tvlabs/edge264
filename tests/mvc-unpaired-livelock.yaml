@@ -1,0 +1,201 @@
+--- # Livelock between independent per-view DPBs, when a view fills its 32 slots with frames waiting for their other view
+# Base view: max_num_reorder_frames 0 (VUI), so each frame is bumped at once. AUs 0-15 are references kept until the end, AUs 16+ are non-references.
+# Non-base view: max_num_reorder_frames = max_dec_frame_buffering = 16 (inferred from level 1), all references, so its 16 latest frames stay unbumped.
+# Expected: all 40 frame pairs in POC order (POC 0 to 78).
+# edge264: after 16 pairs, the base view holds its 16 references (already output) and 16 bumped frames whose non-base pairs are not bumped,
+# so the base slice of AU 32 returns ENOBUFS while get_frame has no complete pair to output, until the non-base slice that never comes.
+
+
+
+# templates (not encoded by gen_avc.py)
+- !template &sps
+  nal_ref_idc: 3
+  nal_unit_type: 7 # Sequence parameter set
+  profile_idc: 100 # High
+  constraint_set_flags: [0,0,0,0,0,0]
+  level_idc: 1.0
+  chroma_format_idc: 1 # 4:2:0
+  bit_depth: {luma: 8, chroma: 8}
+  qpprime_y_zero_transform_bypass_flag: 0
+  log2_max_frame_num: 5
+  pic_order_cnt_type: 0
+  log2_max_pic_order_cnt_lsb: 8
+  max_num_ref_frames: 16
+  gaps_in_frame_num_value_allowed_flag: 0
+  pic_size_in_mbs: {width: 1, height: 1}
+  frame_mbs_only_flag: 1
+  direct_8x8_inference_flag: 0
+
+- !template &ssps
+  <<: *sps
+  nal_unit_type: 15 # Subset sequence parameter set
+  profile_idc: 128 # Stereo High
+  view_ids: [0,1]
+  num_anchor_refs: {l0: 0, l1: 0}
+  num_non_anchor_refs: {l0: 0, l1: 0}
+  level_values_signalled:
+  - idc: 1.0
+    operation_points: [{temporal_id: 0, target_views: [0,1], num_views: 2}]
+
+- !template &vui # completed with max_num_reorder_frames and max_dec_frame_buffering
+  overscan_appropriate_flag: -1
+  pic_struct_present_flag: 0
+  motion_vectors_over_pic_boundaries_flag: 1
+  log2_max_mv_length_horizontal: 15
+  log2_max_mv_length_vertical: 15
+
+- !template &pps
+  nal_ref_idc: 3
+  nal_unit_type: 8 # Picture parameter set
+  pic_parameter_set_id: 0
+  entropy_coding_mode_flag: 0 # CAVLC
+  bottom_field_pic_order_in_frame_present_flag: 0
+  num_slice_groups: 1
+  num_ref_idx_default_active: {l0: 1, l1: 1}
+  weighted_pred_flag: 0 # average
+  weighted_bipred_idc: 0 # average
+  pic_init_qp: 0
+  chroma_qp_index_offset: 0
+  deblocking_filter_control_present_flag: 0
+  constrained_intra_pred_flag: 0
+  redundant_pic_cnt_present_flag: 0
+
+- !template &idr
+  nal_ref_idc: 1
+  nal_unit_type: 5 # Coded slice of an IDR picture
+  first_mb_in_slice: 0
+  slice_type: 2 # I
+  pic_parameter_set_id: 0
+  frame_num: {bits: 5, absolute: 0}
+  idr_pic_id: 0
+  pic_order_cnt: {type: 0, bits: 8, absolute: 0}
+  no_output_of_prior_pics_flag: 0
+  long_term_reference_flag: 0
+  slice_qp_delta: 0
+  macroblocks_cavlc:
+  - &i4x4
+    mb_type: 0
+    rem_intra4x4_pred_modes: [-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1]
+    intra_chroma_pred_mode: 0
+    coded_block_pattern: 0
+
+- !template &i # I slice of a non-IDR picture
+  nal_ref_idc: 1
+  nal_unit_type: 1 # Coded slice of a non-IDR picture
+  first_mb_in_slice: 0
+  slice_type: 2 # I
+  pic_parameter_set_id: 0
+  slice_qp_delta: 0
+  macroblocks_cavlc: [*i4x4]
+
+- !template &idr1 # non-base view
+  <<: *idr
+  nal_unit_type: 20 # Coded slice extension
+  non_idr_flag: 0
+  priority_id: 0
+  view_id: 1
+  temporal_id: 0
+  anchor_pic_flag: 1
+  inter_view_flag: 0
+  pic_parameter_set_id: 1
+
+- !template &i1 # non-base view
+  <<: *i
+  nal_unit_type: 20 # Coded slice extension
+  non_idr_flag: 1
+  priority_id: 0
+  view_id: 1
+  temporal_id: 0
+  anchor_pic_flag: 0
+  inter_view_flag: 0
+  pic_parameter_set_id: 1
+
+
+- {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 16}}
+- {<<: *pps}
+- {<<: *ssps}
+- {<<: *pps, pic_parameter_set_id: 1}
+
+# AUs 0-15: references in both views
+- {<<: *idr}
+- {<<: *idr1}
+- {<<: *i, nal_ref_idc: 1, frame_num: {bits: 5, absolute: 1}, pic_order_cnt: {type: 0, bits: 8, absolute: 2}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 1}, pic_order_cnt: {type: 0, bits: 8, absolute: 2}}
+- {<<: *i, nal_ref_idc: 1, frame_num: {bits: 5, absolute: 2}, pic_order_cnt: {type: 0, bits: 8, absolute: 4}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 2}, pic_order_cnt: {type: 0, bits: 8, absolute: 4}}
+- {<<: *i, nal_ref_idc: 1, frame_num: {bits: 5, absolute: 3}, pic_order_cnt: {type: 0, bits: 8, absolute: 6}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 3}, pic_order_cnt: {type: 0, bits: 8, absolute: 6}}
+- {<<: *i, nal_ref_idc: 1, frame_num: {bits: 5, absolute: 4}, pic_order_cnt: {type: 0, bits: 8, absolute: 8}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 4}, pic_order_cnt: {type: 0, bits: 8, absolute: 8}}
+- {<<: *i, nal_ref_idc: 1, frame_num: {bits: 5, absolute: 5}, pic_order_cnt: {type: 0, bits: 8, absolute: 10}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 5}, pic_order_cnt: {type: 0, bits: 8, absolute: 10}}
+- {<<: *i, nal_ref_idc: 1, frame_num: {bits: 5, absolute: 6}, pic_order_cnt: {type: 0, bits: 8, absolute: 12}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 6}, pic_order_cnt: {type: 0, bits: 8, absolute: 12}}
+- {<<: *i, nal_ref_idc: 1, frame_num: {bits: 5, absolute: 7}, pic_order_cnt: {type: 0, bits: 8, absolute: 14}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 7}, pic_order_cnt: {type: 0, bits: 8, absolute: 14}}
+- {<<: *i, nal_ref_idc: 1, frame_num: {bits: 5, absolute: 8}, pic_order_cnt: {type: 0, bits: 8, absolute: 16}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 8}, pic_order_cnt: {type: 0, bits: 8, absolute: 16}}
+- {<<: *i, nal_ref_idc: 1, frame_num: {bits: 5, absolute: 9}, pic_order_cnt: {type: 0, bits: 8, absolute: 18}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 9}, pic_order_cnt: {type: 0, bits: 8, absolute: 18}}
+- {<<: *i, nal_ref_idc: 1, frame_num: {bits: 5, absolute: 10}, pic_order_cnt: {type: 0, bits: 8, absolute: 20}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 10}, pic_order_cnt: {type: 0, bits: 8, absolute: 20}}
+- {<<: *i, nal_ref_idc: 1, frame_num: {bits: 5, absolute: 11}, pic_order_cnt: {type: 0, bits: 8, absolute: 22}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 11}, pic_order_cnt: {type: 0, bits: 8, absolute: 22}}
+- {<<: *i, nal_ref_idc: 1, frame_num: {bits: 5, absolute: 12}, pic_order_cnt: {type: 0, bits: 8, absolute: 24}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 12}, pic_order_cnt: {type: 0, bits: 8, absolute: 24}}
+- {<<: *i, nal_ref_idc: 1, frame_num: {bits: 5, absolute: 13}, pic_order_cnt: {type: 0, bits: 8, absolute: 26}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 13}, pic_order_cnt: {type: 0, bits: 8, absolute: 26}}
+- {<<: *i, nal_ref_idc: 1, frame_num: {bits: 5, absolute: 14}, pic_order_cnt: {type: 0, bits: 8, absolute: 28}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 14}, pic_order_cnt: {type: 0, bits: 8, absolute: 28}}
+- {<<: *i, nal_ref_idc: 1, frame_num: {bits: 5, absolute: 15}, pic_order_cnt: {type: 0, bits: 8, absolute: 30}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 15}, pic_order_cnt: {type: 0, bits: 8, absolute: 30}}
+
+# AUs 16+: non-references in the base view, references in the non-base view
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 32}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 32}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 34}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 17}, pic_order_cnt: {type: 0, bits: 8, absolute: 34}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 36}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 18}, pic_order_cnt: {type: 0, bits: 8, absolute: 36}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 38}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 19}, pic_order_cnt: {type: 0, bits: 8, absolute: 38}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 40}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 20}, pic_order_cnt: {type: 0, bits: 8, absolute: 40}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 42}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 21}, pic_order_cnt: {type: 0, bits: 8, absolute: 42}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 44}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 22}, pic_order_cnt: {type: 0, bits: 8, absolute: 44}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 46}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 23}, pic_order_cnt: {type: 0, bits: 8, absolute: 46}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 48}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 24}, pic_order_cnt: {type: 0, bits: 8, absolute: 48}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 50}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 25}, pic_order_cnt: {type: 0, bits: 8, absolute: 50}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 52}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 26}, pic_order_cnt: {type: 0, bits: 8, absolute: 52}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 54}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 27}, pic_order_cnt: {type: 0, bits: 8, absolute: 54}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 56}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 28}, pic_order_cnt: {type: 0, bits: 8, absolute: 56}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 58}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 29}, pic_order_cnt: {type: 0, bits: 8, absolute: 58}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 60}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 30}, pic_order_cnt: {type: 0, bits: 8, absolute: 60}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 62}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 31}, pic_order_cnt: {type: 0, bits: 8, absolute: 62}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 64}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 0}, pic_order_cnt: {type: 0, bits: 8, absolute: 64}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 66}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 1}, pic_order_cnt: {type: 0, bits: 8, absolute: 66}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 68}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 2}, pic_order_cnt: {type: 0, bits: 8, absolute: 68}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 70}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 3}, pic_order_cnt: {type: 0, bits: 8, absolute: 70}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 72}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 4}, pic_order_cnt: {type: 0, bits: 8, absolute: 72}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 74}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 5}, pic_order_cnt: {type: 0, bits: 8, absolute: 74}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 76}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 6}, pic_order_cnt: {type: 0, bits: 8, absolute: 76}}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 5, absolute: 16}, pic_order_cnt: {type: 0, bits: 8, absolute: 78}}
+- {<<: *i1, frame_num: {bits: 5, absolute: 7}, pic_order_cnt: {type: 0, bits: 8, absolute: 78}}

@@ -331,7 +331,7 @@ Bug fixes should preferably provide test streams that can demonstrate fixing sai
 | SEI/slice referencing an uninitialized SPS/PPS | 1 OK, 4 errors | missing-ps |
 | Two non-ref frames with decreasing POC | All OK, any order | non-ref-dec-poc |
 | Horizontal/vertical cropping leaving zero space | All OK, 1x1 frames | zero-cropping |
-| P/B slice with nal_unit_type=5 or max_num_ref_frames=0 | 4 OK, 2 errors | no-refs-P-B-slice |
+| P/B slice with nal_unit_type=5 or max_num_ref_frames=0 | All OK, decoded as I slices (7.4.3) | no-refs-P-B-slice |
 | IDR slice with frame_num>0 | All OK, clamped to 0 | pos-frame-num-idr |
 | A ref that must bump out higher POCs to enter DPB (C.4.5.2) | All OK, the late ref is dropped rather than output out of order | poc-out-of-order |
 | MMCO5 in both views of an MVC stream, keeping views paired | All OK, 3 frame pairs | mvc-mmco5-pairing |
@@ -445,6 +445,11 @@ Bug fixes should preferably provide test streams that can demonstrate fixing sai
 | mmco5 in the base view with a non-reference non-base view, then an access unit missing the non-base view | All OK, check output samples | mvc-mmco5-absent-view |
 | An SSPS and non-base P slices without any SPS or base view | All OK, 1 frame of a gray base view and a gray non-base view | mvc-baseless-dependent |
 | 400 SSPS cut short by 3 bytes | 400 errors, without looping on the counts of the MVC extension | subset-sps-truncated |
+| An SSPS with 150 operation points whose header log exceeds the log buffer (logs variant), from edge264-mvc | 1 unsupp, no write past the log buffer | long-subset-sps |
+| A base view bumping 16 references at once while the non-base view keeps 16 frames unbumped | All OK, 40 pairs in POC order without livelock | mvc-unpaired-livelock |
+| Both views with 16 references and a reordering depth of 16 | All OK, 54 pairs in POC order | two-view-storage |
+| A GOP16 hierarchical-B pyramid signalling 16 references per view, from edge264-mvc (JMVC) | All OK, 32 pairs, references capped at 8 per view | mvc-gop16-dpb-cabac, mvc-gop16-dpb-cavlc |
+| Non-base B slices in spatial direct mode with the inter-view reference in RefPicList1[0], from edge264-mvc (JMVC) | All OK, 9 pairs | interview-colocated |
 
 | Error recovery tests | Expected | Test files |
 | --- | --- | --- |

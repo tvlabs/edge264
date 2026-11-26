@@ -626,7 +626,7 @@
 # M12: duplicate POCs (non-conforming, 8.2.1) in both views, all frames must still be output
 # exactly once.
 # max_num_reorder_frames=1, max_dec_frame_buffering=2, max_num_ref_frames=1
-# Expected output: 0 8 8 8 12
+# Expected output: 0 8 8 8 12, the POC 8 frames in decoding order, each paired with its own access unit
 
 - {<<: *sps, max_num_ref_frames: 1, vui_parameters: {<<: *vui, max_num_reorder_frames: 1, max_dec_frame_buffering: 2}}
 - {<<: *pps}

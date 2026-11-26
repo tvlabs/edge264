@@ -426,7 +426,7 @@
 
 # S11: duplicate POCs (non-conforming, 8.2.1), all frames must still be output exactly once.
 # max_num_reorder_frames=1, max_dec_frame_buffering=2, max_num_ref_frames=1
-# Expected output: 0, the three POC 8 frames in any order (currently 3rd, 1st then 2nd decoded), 12
+# Expected output: 0, the three POC 8 frames in decoding order, 12
 
 - {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 1, max_dec_frame_buffering: 2}}
 - {<<: *pps}

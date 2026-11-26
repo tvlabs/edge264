@@ -1,0 +1,71 @@
+--- # A B slice without references after an I slice of the same frame
+# The stream starts with a non-IDR frame without references: an I slice for mb 0, then a B slice without any reference,
+# skipping mb 1 (B_Skip, spatial direct), which must not predict from the undecoded part of its own frame.
+# Expected output: EBADMSG for the B slice (skipped), POC 0 (mb 1 concealed gray, identical whatever the initial
+# contents of frame buffers), then POC 2.
+
+- nal_ref_idc: 3
+  nal_unit_type: 7 # Sequence parameter set
+  profile_idc: 77 # Main
+  constraint_set_flags: [0,0,0,0,0,0]
+  level_idc: 1.0
+  log2_max_frame_num: 4
+  pic_order_cnt_type: 0
+  log2_max_pic_order_cnt_lsb: 4
+  max_num_ref_frames: 2
+  gaps_in_frame_num_value_allowed_flag: 0
+  pic_size_in_mbs: {width: 2, height: 1}
+  frame_mbs_only_flag: 1
+  direct_8x8_inference_flag: 1
+
+- nal_ref_idc: 3
+  nal_unit_type: 8 # Picture parameter set
+  pic_parameter_set_id: 0
+  entropy_coding_mode_flag: 0 # CAVLC
+  bottom_field_pic_order_in_frame_present_flag: 0
+  num_slice_groups: 1
+  num_ref_idx_default_active: {l0: 1, l1: 1}
+  weighted_pred_flag: 0 # average
+  weighted_bipred_idc: 0 # average
+  pic_init_qp: 0
+  chroma_qp_index_offset: 0
+  deblocking_filter_control_present_flag: 0
+  constrained_intra_pred_flag: 0
+  redundant_pic_cnt_present_flag: 0
+
+- nal_ref_idc: 1
+  nal_unit_type: 1 # Coded slice of a non-IDR picture
+  first_mb_in_slice: 0
+  slice_type: 2 # I
+  pic_parameter_set_id: 0
+  frame_num: {bits: 4, absolute: 0}
+  pic_order_cnt: {type: 0, bits: 4, absolute: 0}
+  slice_qp_delta: 0
+  macroblocks_cavlc:
+  - &i4x4
+    mb_type: 0
+    rem_intra4x4_pred_modes: [-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1]
+    intra_chroma_pred_mode: 0
+    coded_block_pattern: 0
+
+- nal_ref_idc: 1
+  nal_unit_type: 1 # Coded slice of a non-IDR picture
+  first_mb_in_slice: 1
+  slice_type: 1 # B
+  pic_parameter_set_id: 0
+  frame_num: {bits: 4, absolute: 0}
+  pic_order_cnt: {type: 0, bits: 4, absolute: 0}
+  direct_spatial_mv_pred_flag: 1
+  num_ref_idx_active: {override_flag: 0, l0: 1, l1: 1}
+  slice_qp_delta: 0
+  macroblocks_cavlc: [{mb_skip_run: 1}]
+
+- nal_ref_idc: 1
+  nal_unit_type: 1 # Coded slice of a non-IDR picture
+  first_mb_in_slice: 0
+  slice_type: 2 # I
+  pic_parameter_set_id: 0
+  frame_num: {bits: 4, absolute: 1}
+  pic_order_cnt: {type: 0, bits: 4, absolute: 2}
+  slice_qp_delta: 0
+  macroblocks_cavlc: [*i4x4, *i4x4]

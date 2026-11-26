@@ -332,12 +332,14 @@ Bug fixes should preferably provide test streams that can demonstrate fixing sai
 | Two non-ref frames with decreasing POC | All OK, any order | non-ref-dec-poc |
 | Horizontal/vertical cropping leaving zero space | All OK, 1x1 frames | zero-cropping |
 | P/B slice with nal_unit_type=5 or max_num_ref_frames=0 | All OK, decoded as I slices (7.4.3) | no-refs-P-B-slice |
+| A B slice without references after an I slice of the same frame | 1 error (the B slice is skipped), its macroblock concealed gray whatever the initial buffer contents | self-referencing-slice |
 | IDR slice with frame_num>0 | All OK, clamped to 0 | pos-frame-num-idr |
 | A ref that must bump out higher POCs to enter DPB (C.4.5.2) | All OK, the late ref is dropped rather than output out of order | poc-out-of-order |
 | MMCO5 in both views of an MVC stream, keeping views paired | All OK, 3 frame pairs | mvc-mmco5-pairing |
 | Bumping process coverage | All OK, check output order | bumping |
 | Bumping process coverage for MVC | All OK, check output order and pairing | bumping-mvc |
 | Streams violating level limits (picture size, max_num_ref_frames, DPB size, reordering) | 1 unsupp, 2 errors, check output order | level-violations |
+| A fuzzed stream with delta_pic_order_cnt_bottom near -2**31, a frame format change and self-referencing B frames, from edge264-mvc | 5 unsupp, 43 errors, no signed overflow nor read of uninitialized macroblocks | poc-overflow |
 | Two ref frames with the same frame_num but differing POC, then a third frame referencing both |  |  |
 | Gap in frame_num while gaps_in_frame_num_value_allowed_flag=0 |  |  |
 | Stream starting with non-IDR I frame |  |  |
@@ -443,7 +445,7 @@ Bug fixes should preferably provide test streams that can demonstrate fixing sai
 | A stream sending non-base views after a few frames have been output | All OK, views paired once both are present (X5) | bumping-mvc |
 | Two views with differing mmco5 | All OK, mmco5 applies to both views, which keep pairing (E6) | bumping-mvc |
 | mmco5 in the base view with a non-reference non-base view, then an access unit missing the non-base view | All OK, check output samples | mvc-mmco5-absent-view |
-| An SSPS and non-base P slices without any SPS or base view | All OK, 1 frame of a gray base view and a gray non-base view | mvc-baseless-dependent |
+| An SSPS and non-base P slices without any SPS or base view | 18 errors (P slices without references are skipped), 1 frame of a gray base view and a gray non-base view | mvc-baseless-dependent |
 | 400 SSPS cut short by 3 bytes | 400 errors, without looping on the counts of the MVC extension | subset-sps-truncated |
 | An SSPS with 150 operation points whose header log exceeds the log buffer (logs variant), from edge264-mvc | 1 unsupp, no write past the log buffer | long-subset-sps |
 | A base view bumping 16 references at once while the non-base view keeps 16 frames unbumped | All OK, 40 pairs in POC order without livelock | mvc-unpaired-livelock |

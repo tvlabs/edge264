@@ -57,12 +57,9 @@ static int alloc_frame(Edge264Decoder *dec, int id, int errno_on_fail) {
 	dec->alloc_cb((void **)&dec->samples_buffers[id], samples_size, (void **)&dec->mb_buffers[id], mbs_size, errno_on_fail, dec->alloc_arg);
 	Edge264Macroblock *m = dec->mb_buffers[id];
 	if (dec->samples_buffers[id] && m) {
-		for (int i = 0; i < mbs; i += dec->sps[0].pic_width_in_mbs + 1) {
-			for (int j = i; j < i + dec->sps[0].pic_width_in_mbs; j++)
-				m[j].recovery_bits = 0;
-			if (i + dec->sps[0].pic_width_in_mbs < mbs)
-				m[i + dec->sps[0].pic_width_in_mbs] = unavail_mb;
-		}
+		memset(dec->samples_buffers[id], 128, samples_size);
+		for (int j = 0; j < mbs; j++)
+			m[j] = unavail_mb;
 		return 0;
 	} else {
 		dec->free_cb(dec->samples_buffers[id], m, dec->alloc_arg);
@@ -990,9 +987,9 @@ static void parse_pred_weight_table(Edge264Decoder *dec, Edge264SeqParameterSet 
  *
  * Both initialisation and parsing of ref_pic_list_modification are fit into a
  * single function to foster compactness and maintenance. Performance is not
- * crucial here.
+ * crucial here. Returns the number of references in the initial lists.
  */
-static void parse_ref_pic_list_modification(Edge264Decoder *dec, Edge264SeqParameterSet *sps, Edge264Task *t, int currPic, int64_t PicOrderCnt)
+static int parse_ref_pic_list_modification(Edge264Decoder *dec, Edge264SeqParameterSet *sps, Edge264Task *t, int currPic, int64_t PicOrderCnt)
 {
 	// initial sort on FrameNum for P, on PicOrderCnt for B
 	int view_id = ~dec->base_views >> currPic & 1;
@@ -1074,10 +1071,7 @@ static void parse_ref_pic_list_modification(Edge264Decoder *dec, Edge264SeqParam
 		t->RefPicList[1][0] = t->RefPicList[0][1];
 		t->RefPicList[1][1] = t->RefPicList[0][0];
 	}
-	i8x16 fallback = set8(size > 0 ? t->RefPicList[0][0] : currPic); // closest reference or current frame
-	if (size == 0 && dec->currPic[view_id] < 0) // gray a self-referencing frame at its first slice
-		memset(dec->samples_buffers[currPic], 128, dec->plane_size_Y + dec->plane_size_C);
-	
+	i8x16 fallback = set8(t->RefPicList[0][0]); // closest reference
 	// parse the ref_pic_list_modification() header
 	for (int l = 0; l <= t->slice_type; l++) {
 		unsigned picNumLX = (t->field_pic_flag) ? dec->FrameNums[currPic] * 2 + 1 : dec->FrameNums[currPic];
@@ -1125,13 +1119,14 @@ static void parse_ref_pic_list_modification(Edge264Decoder *dec, Edge264SeqParam
 	#if VARIANT == LOGS
 		for (int lx = 0; lx <= t->slice_type; lx++) {
 			log_dec(dec, lx == 0 ? "  RefPicLists: [[" : "], [");
-			for (int i = 0; i < t->pps.num_ref_idx_active[lx]; i++) {
+			for (int i = 0; size > 0 && i < t->pps.num_ref_idx_active[lx]; i++) {
 				int pic = t->RefPicList[lx][i];
 				log_dec(dec, i == 0 ? "%u" : ",%u", dec->FrameIds[pic]);
 			}
 		}
 		log_dec(dec, "]]\n");
 	#endif
+	return size;
 }
 
 
@@ -1382,6 +1377,7 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 		dec->inter_view_ref = dec->inter_view_flag;
 	
 	// P/B slices
+	int no_refs = 0;
 	if (t->slice_type < 2) {
 		if (t->slice_type == 1) {
 			t->direct_spatial_mv_pred_flag = get_u1(&dec->gb);
@@ -1402,7 +1398,7 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 		log_dec(dec, t->slice_type ? ", l0: %u, l1: %u}\n" : ", l0: %u}\n",
 			t->pps.num_ref_idx_active[0], t->pps.num_ref_idx_active[1]);
 		
-		parse_ref_pic_list_modification(dec, sps, t, currPic, ((int64_t)dec->poc_msb << 32) + TopFieldOrderCnt);
+		no_refs = !parse_ref_pic_list_modification(dec, sps, t, currPic, ((int64_t)dec->poc_msb << 32) + TopFieldOrderCnt);
 		parse_pred_weight_table(dec, sps, t);
 	}
 	
@@ -1461,6 +1457,8 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 	#endif
 	
 	// prepare the task and signal it
+	if (no_refs)
+		return print_dec(dec, "  decode_NAL_result: %s\n", EBADMSG);
 	int basePic = dec->currPic[0];
 	if (view_id && basePic >= 0 && dec->next_deblock_addr[basePic] != INT_MAX && dec->n_threads == 0 && (refs_to_mask(t) >> basePic & 1))
 		recover_frame(dec, basePic);
@@ -1468,7 +1466,7 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 	int task_id = t - dec->tasks;
 	dec->busy_tasks |= 1 << task_id;
 	dec->pending_tasks |= 1 << task_id;
-	dec->task_dependencies[task_id] = refs_to_mask(t) & ~(1ull << currPic); // currPic may be referenced in place of missing refs
+	dec->task_dependencies[task_id] = refs_to_mask(t);
 	// FIXME check against dependencies on non-reference slots
 	dec->ready_tasks |= ((dec->task_dependencies[task_id] & ~ready_frames(dec)) == 0) << task_id;
 	dec->taskPics[task_id] = currPic;

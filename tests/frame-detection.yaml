@@ -6,15 +6,19 @@
 # and non-VCL NAL units never end a frame.
 # Views are compared to themselves only, so they may differ in all of the above. A slice of a
 # view absent from the current frame joins it unless its TopFieldOrderCnt differs from the other
-# view's (G.8.1), so views may come in any order (unlike G.7.4.1.2.4, base after non-base).
+# view's (G.8.1), so views may come in any order, but a slice returning to a view of the current
+# frame after a slice of the other view starts a new frame (G.7.4.1.2.4), so the slices of two
+# views are never interleaved.
 # Each view of a frame is coded as two slices (mb 0 then mb 1), comments tell what makes a slice
 # start a new frame or join the current one. Each condition is isolated with conforming values,
 # hence POC types 1 and 2 for frame_num and nal_ref_idc, gaps in frame_num for IdrPicFlag, and
 # mmco5 pictures with frame_num=1 for pic_parameter_set_id and the bottom deltas (7.4.1.2.4
-# NOTE 1). max_num_reorder_frames=0 so each frame is output as soon as the next one starts.
+# NOTE 1), except the returns to a view and AUDs, isolated with repeated IDR access units
+# (non-conforming idr_pic_id, 7.4.3), and an AUD always starts a new frame (7.4.1.2.3). max_num_reorder_frames=0 so each frame is output as soon as the next one starts.
 # Expected output (POC of each frame, or pair of views in S4), each 0 after the first one of a
 # scenario starting a new GOP (IDR or mmco5):
-# S1: 0 0 0 0 2 0 4 6 8 10, S2: 0 0 4 8 9 10 14, S3: 0 16 32 0, S4: 0 4 10 16 20 22 24 28 0 0 2 4
+# S1: 0 0 0 0 0 2 0 4 6 8 10, S2: 0 0 4 8 9 10 14, S3: 0 16 32 0, S4: 0 0 4 10 16 20 22 24 28 0 0 0 2 4,
+# S5: 0 4 6 8 10 0 0 0 0 0 0
 # Return values are 0 except an EBADMSG for the resent slice in S1.
 
 # templates (not encoded by gen_avc.py)
@@ -141,13 +145,16 @@
 - {<<: *sps}
 - {<<: *pps}
 - {<<: *pps, pic_parameter_set_id: 1, bottom_field_pic_order_in_frame_present_flag: 1}
-# POC 0: AUD, SEI, SPS and PPS between slices (joins), then a resent slice of the complete frame (EBADMSG)
+# POC 0: SEI, SPS and PPS between slices (joins), then a resent slice of the complete frame (EBADMSG)
 - {<<: *idr}
-- {nal_ref_idc: 0, nal_unit_type: 9, primary_pic_type: 0}
 - {nal_ref_idc: 0, nal_unit_type: 6, sei_messages: []}
 - {<<: *sps}
 - {<<: *pps}
 - {<<: *idr, first_mb_in_slice: 1}
+- {<<: *idr, first_mb_in_slice: 1}
+# POC 0: the same frame after an AUD, which starts a new frame (7.4.1.2.3)
+- {nal_ref_idc: 0, nal_unit_type: 9, primary_pic_type: 0}
+- {<<: *idr}
 - {<<: *idr, first_mb_in_slice: 1}
 # POC 0: only idr_pic_id differs
 - {<<: *idr, idr_pic_id: 1}
@@ -231,10 +238,15 @@
 - {<<: *pps}
 - {<<: *ssps}
 - {<<: *pps, pic_parameter_set_id: 1}
-# POC 0: slices of both views interleaved, pic_parameter_set_id and idr_pic_id differ between views (joins)
+# POC 0: pic_parameter_set_id and idr_pic_id differ between views (joins)
 - {<<: *idr}
-- {<<: *idr1, idr_pic_id: 1}
 - {<<: *idr, first_mb_in_slice: 1}
+- {<<: *idr1, idr_pic_id: 1}
+- {<<: *idr1, first_mb_in_slice: 1, idr_pic_id: 1}
+# POC 0: the same access unit repeated, the return to the base view starts a new frame
+- {<<: *idr}
+- {<<: *idr, first_mb_in_slice: 1}
+- {<<: *idr1, idr_pic_id: 1}
 - {<<: *idr1, first_mb_in_slice: 1, idr_pic_id: 1}
 # POC 4: nal_ref_idc differs between views (joins)
 - {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 4, absolute: 4}}
@@ -278,13 +290,73 @@
 - {<<: *idr1, first_mb_in_slice: 1, idr_pic_id: 1}
 - {<<: *idr, idr_pic_id: 1}
 - {<<: *idr, first_mb_in_slice: 1, idr_pic_id: 1}
+# POC 0: the same access unit repeated, the return to the non-base view starts a new frame
+- {<<: *idr1, idr_pic_id: 1}
+- {<<: *idr1, first_mb_in_slice: 1, idr_pic_id: 1}
+- {<<: *idr, idr_pic_id: 1}
+- {<<: *idr, first_mb_in_slice: 1, idr_pic_id: 1}
 # POC 2: non-base nal_ref_idc becomes 0, frame_num and pic_order_cnt_lsb differ
 - {<<: *i1, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 2}}
 - {<<: *i1, nal_ref_idc: 0, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 2}}
 - {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 4, absolute: 2}}
 - {<<: *i, nal_ref_idc: 0, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 4, absolute: 2}}
-# POC 4: only non-base pic_order_cnt_lsb differs, then the end of stream ends the frame
+# POC 4: only non-base pic_order_cnt_lsb differs, then the end of sequence ends the frame
 - {<<: *i1, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 4}}
 - {<<: *i1, nal_ref_idc: 0, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 4}}
 - {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 4, absolute: 4}}
 - {<<: *i, nal_ref_idc: 0, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 4, absolute: 4}}
+- {nal_ref_idc: 0, nal_unit_type: 10}
+
+
+
+# S5: MVC access units each missing a different view, the first view of one and the second view of the next
+# being lost, so that the remaining views follow each other. They are split by their POCs (G.8.1) or
+# by an AUD, which consecutive IDR access units need since both their views carry POC 0.
+- {<<: *sps}
+- {<<: *pps}
+- {<<: *ssps}
+- {<<: *pps, pic_parameter_set_id: 1}
+# POC 0
+- {<<: *idr}
+- {<<: *idr, first_mb_in_slice: 1}
+- {<<: *idr1}
+- {<<: *idr1, first_mb_in_slice: 1}
+# POC 4 base view alone, then an AUD and POC 6 non-base view alone (both split)
+- {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 4, absolute: 4}}
+- {<<: *i, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 4, absolute: 4}}
+- {nal_ref_idc: 0, nal_unit_type: 9, primary_pic_type: 0}
+- {<<: *i1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 6}}
+- {<<: *i1, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 6}}
+# POC 8 non-base view alone, then an AUD and POC 10 base view alone (both split)
+- {nal_ref_idc: 0, nal_unit_type: 9, primary_pic_type: 0}
+- {<<: *i1, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 5, absolute: 8}}
+- {<<: *i1, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 5, absolute: 8}}
+- {nal_ref_idc: 0, nal_unit_type: 9, primary_pic_type: 0}
+- {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 4, absolute: 10}}
+- {<<: *i, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 4, absolute: 10}}
+# POC 0 base IDR alone, then POC 0 non-base IDR alone without AUD (joins, undetectable)
+- {nal_ref_idc: 0, nal_unit_type: 9, primary_pic_type: 0}
+- {<<: *idr, idr_pic_id: 1}
+- {<<: *idr, first_mb_in_slice: 1, idr_pic_id: 1}
+- {<<: *idr1, idr_pic_id: 1}
+- {<<: *idr1, first_mb_in_slice: 1, idr_pic_id: 1}
+# POC 0 non-base IDR alone, then POC 0 base IDR alone without AUD (joins, undetectable)
+- {nal_ref_idc: 0, nal_unit_type: 9, primary_pic_type: 0}
+- {<<: *idr1}
+- {<<: *idr1, first_mb_in_slice: 1}
+- {<<: *idr}
+- {<<: *idr, first_mb_in_slice: 1}
+# POC 0 base IDR alone, then an AUD and POC 0 non-base IDR alone (both split)
+- {nal_ref_idc: 0, nal_unit_type: 9, primary_pic_type: 0}
+- {<<: *idr, idr_pic_id: 1}
+- {<<: *idr, first_mb_in_slice: 1, idr_pic_id: 1}
+- {nal_ref_idc: 0, nal_unit_type: 9, primary_pic_type: 0}
+- {<<: *idr1, idr_pic_id: 1}
+- {<<: *idr1, first_mb_in_slice: 1, idr_pic_id: 1}
+# POC 0 non-base IDR alone, then an AUD and POC 0 base IDR alone (both split), then the end of stream ends the frame
+- {nal_ref_idc: 0, nal_unit_type: 9, primary_pic_type: 0}
+- {<<: *idr1}
+- {<<: *idr1, first_mb_in_slice: 1}
+- {nal_ref_idc: 0, nal_unit_type: 9, primary_pic_type: 0}
+- {<<: *idr}
+- {<<: *idr, first_mb_in_slice: 1}

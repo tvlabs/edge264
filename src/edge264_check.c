@@ -621,14 +621,14 @@ int main(int argc, char *argv[]) {
 	test("tests/supp-nals", NULL, 0x0388327a);
 	test("tests/unsupp-nals", NULL, 0xbd1da65d);
 	test("tests/max-logs", log_max, 0x5afb0e05);
-	test("tests/frame-detection", NULL, 0xe66e7675);
+	test("tests/frame-detection", NULL, 0x12603e05);
 	test("tests/nal-ref-idc-0", NULL, 0x7b59bffd);
 	test("tests/scaling-lists", NULL, 0x142869cb);
 	test("tests/mvc-mmco5-pairing", NULL, 0x0cb5c2d6);
 	test("tests/mvc-mmco5-absent-view", NULL, 0x55875503);
 	test("tests/mvc-baseless-dependent", NULL, 0x4da1e69a);
 	test("tests/bumping", NULL, 0x9dcc6704);
-	test("tests/bumping-mvc", NULL, 0x73e576ab);
+	test("tests/bumping-mvc", NULL, 0x80cdcf49);
 	test("tests/level-violations", NULL, 0xa409788d);
 	test("tests/sei-payloadtype-oob", log_pass, 0x5afb0e05);
 	test("tests/sei-short-payload", log_pass, 0x768d4ee9);
@@ -647,6 +647,7 @@ int main(int argc, char *argv[]) {
 	test("tests/reflist-num-overflow", log_pass, 0xcb70c44a);
 	test("tests/interview-colocated", NULL, 0x2bc55179);
 	test("tests/mvc-interview-reflist", NULL, 0xa40673ec);
+	test("tests/mvc-same-poc-pairing", NULL, 0x87fdc66f);
 	test("tests/long-subset-sps", log_pass, 0x07febd04);
 	test("conformance/AVCv1/AUD_MW_E", NULL, 0x7c4f9ffe);
 	test("conformance/AVCv1/BA1_FT_C", NULL, 0x420267fc);

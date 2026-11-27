@@ -132,7 +132,8 @@ Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg,
 	for (int i = 0; i < 32; i++)
 		dec->parse_nal_unit[i] = unsup_NAL;
 	dec->parse_nal_unit[1] = dec->parse_nal_unit[5] = ADD_VARIANT(parse_slice_layer_without_partitioning);
-	dec->parse_nal_unit[6] = dec->parse_nal_unit[9] = dec->parse_nal_unit[11] = dec->parse_nal_unit[12] = ignore_NAL;
+	dec->parse_nal_unit[6] = dec->parse_nal_unit[11] = dec->parse_nal_unit[12] = ignore_NAL;
+	dec->parse_nal_unit[9] = parse_access_unit_delimiter;
 	dec->parse_nal_unit[7] = dec->parse_nal_unit[15] = ADD_VARIANT(parse_seq_parameter_set);
 	dec->parse_nal_unit[8] = ADD_VARIANT(parse_pic_parameter_set);
 	dec->parse_nal_unit[10] = parse_end_of_sequence;
@@ -151,6 +152,7 @@ Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg,
 			dec->parse_nal_unit[1] = dec->parse_nal_unit[5] = parse_slice_layer_without_partitioning_v2;
 			dec->parse_nal_unit[7] = dec->parse_nal_unit[15] = parse_seq_parameter_set_v2;
 			dec->parse_nal_unit[8] = parse_pic_parameter_set_v2;
+			dec->parse_nal_unit[9] = parse_access_unit_delimiter_v2;
 			dec->parse_nal_unit[10] = parse_end_of_sequence_v2;
 			dec->parse_nal_unit[14] = dec->parse_nal_unit[20] = parse_nal_unit_header_extension_v2;
 		}
@@ -165,6 +167,7 @@ Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg,
 			dec->parse_nal_unit[1] = dec->parse_nal_unit[5] = parse_slice_layer_without_partitioning_v3;
 			dec->parse_nal_unit[7] = dec->parse_nal_unit[15] = parse_seq_parameter_set_v3;
 			dec->parse_nal_unit[8] = parse_pic_parameter_set_v3;
+			dec->parse_nal_unit[9] = parse_access_unit_delimiter_v3;
 			dec->parse_nal_unit[10] = parse_end_of_sequence_v3;
 			dec->parse_nal_unit[14] = dec->parse_nal_unit[20] = parse_nal_unit_header_extension_v3;
 		}
@@ -233,7 +236,7 @@ void edge264_flush(Edge264Decoder *dec) {
 	if (dec->n_threads)
 		pthread_mutex_lock(&dec->lock);
 	dec->to_get_frames = dec->output_frames = 0; // discard all frames rather than outputting them
-	dec->frame_top_poc = INT64_MIN; // and skip end_frame
+	dec->frame_top_poc = INT64_MIN; // and skip end_access_unit
 	new_sequence(dec);
 	if (dec->n_threads)
 		pthread_mutex_unlock(&dec->lock);

@@ -1108,6 +1108,87 @@
 
 
 
+# E9a: an IDR access unit misses its non-base view in the middle of a sequence. Its base IDR
+# starts a new GOP for both views, so the non-IDR non-base views that follow (frame_num and POC
+# counted on from the previous GOP) still pair with their base views.
+# Expected output: 0 2 4 6 8 0 2 4 8, the second POC 0 paired with a non-existing non-base view
+
+- {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+- {<<: *pps}
+- {<<: *ssps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+- {<<: *pps, pic_parameter_set_id: 1}
+# AU POC 0
+- {<<: *idr}
+- {<<: *idr1}
+# AU POC 8
+- {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 8}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 8}}
+# AU POC 4, outputs 0
+- {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+# AU POC 2
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+- {<<: *i1, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+# AU POC 6, outputs 2 4
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 6}}
+- {<<: *i1, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 6}}
+# IDR AU POC 0, base view only, outputs 6 8
+- {<<: *idr, idr_pic_id: 1}
+# AU POC 8
+- {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 8}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 8}}
+# AU POC 4
+- {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+# AU POC 2, outputs 0
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+- {<<: *i1, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+# end of sequence, returns ENOBUFS then outputs 2 4 8
+- {nal_ref_idc: 0, nal_unit_type: 10}
+
+
+
+
+# E9b: same with the base view missing from the IDR access unit, whose non-base IDR starts a new
+# GOP for both views.
+# Expected output: 0 2 4 6 8 0 2 4 8, the second POC 0 paired with a non-existing base view
+
+- {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+- {<<: *pps}
+- {<<: *ssps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+- {<<: *pps, pic_parameter_set_id: 1}
+# AU POC 0
+- {<<: *idr}
+- {<<: *idr1}
+# AU POC 8
+- {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 8}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 8}}
+# AU POC 4, outputs 0
+- {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+# AU POC 2
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+- {<<: *i1, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+# AU POC 6, outputs 2 4
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 6}}
+- {<<: *i1, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 6}}
+# IDR AU POC 0, non-base view only, outputs 6 8
+- {<<: *idr1, idr_pic_id: 1}
+# AU POC 8
+- {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 8}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 8}}
+# AU POC 4
+- {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+# AU POC 2, outputs 0
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+- {<<: *i1, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+# end of sequence, returns ENOBUFS then outputs 2 4 8
+- {nal_ref_idc: 0, nal_unit_type: 10}
+
+
+
+
 # X1: the non-base view stops in the middle of a sequence (non-conforming, VOIdxMax is constant
 # in a coded video sequence), for more access units than the 32 base slots. The non-base frame of
 # POC 8 must not hold back base frames forever: base frames of higher POCs are paired with

@@ -205,16 +205,18 @@ static int insert_gap_frames(Edge264Decoder *dec, Edge264SeqParameterSet *sps, i
 
 
 /**
- * A frame ends when a slice of the next frame is detected as per 7.4.1.2.4:
+ * An access unit ends when a slice of the next one is detected as per 7.4.1.2.4:
  * _ frame_num differs (FrameNums holds the value unaffected by mmco5)
  * _ pic_parameter_set_id differs
  * _ nal_ref_idc differs
  * _ pic_order_cnt_type=0 and pic_order_cnt_lsb or delta_pic_order_cnt_bottom differs
  * _ pic_order_cnt_type=1 and delta_pic_order_cnt[0] or [1] differs
  * _ idr_pic_id differs (useful on streams of IDRs), with -1 when IdrPicFlag=0
- * view_id is ignored since views are decoded out-of-order internally
+ * _ view_id differs
+ * Views may come in any order inside an access unit, but each view must finish
+ * before starting the other.
  */
-static int end_frame(Edge264Decoder *dec) {
+static int end_access_unit(Edge264Decoder *dec) {
 	int ret;
 	if (dec->frame_top_poc == INT64_MIN)
 		return 0;
@@ -301,7 +303,7 @@ static void start_view(Edge264Decoder *dec, Edge264SeqParameterSet *sps, int cur
 }
 
 static int new_sequence(Edge264Decoder *dec) {
-	int ret = end_frame(dec);
+	int ret = end_access_unit(dec);
 	if (ret)
 		return ret;
 	// bump all frames, returning ENOBUFS until they are consumed
@@ -1238,7 +1240,7 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 		t->first_mb_in_slice >= sps->pic_width_in_mbs * sps->pic_height_in_mbs)
 		return print_dec(dec, "  decode_NAL_result: %s\n", EBADMSG); // exit now if SPS/PPS wasn't initialized or starting mb is wrong
 	
-	// keep frame_num on stack until we can compute FrameNum after end_frame
+	// keep frame_num on stack until we can compute FrameNum after end_access_unit
 	int frame_num = get_uv(&dec->gb, sps->log2_max_frame_num);
 	frame_num = dec->IdrPicFlag ? 0 : frame_num; // enforce condition in 7.4.3
 	
@@ -1263,13 +1265,13 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 		log_dec(dec, "  idr_pic_id: %u\n", idr_pic_id);
 	}
 	
-	// detect the start of a new frame (7.4.1.2.4)
+	// detect the start of a new access unit (7.4.1.2.4 and G.7.4.1.2.4)
 	int FrameNumMask = (1 << sps->log2_max_frame_num) - 1;
 	int pic = dec->currPic[view_id];
-	if (pic >= 0 && (frame_num != (dec->FrameNums[pic] & FrameNumMask) ||
-		pic_parameter_set_id != dec->pic_parameter_set_id[view_id] ||
+	if (pic >= 0 && (view_id != dec->last_view_id || frame_num != (dec->FrameNums[pic] & FrameNumMask) ||
+		pic_parameter_set_id != dec->pic_parameter_set_id ||
 		(dec->nal_ref_idc > 0) != dec->is_curr_ref[view_id] ||
-		idr_pic_id != dec->idr_pic_id[view_id]) && (ret = end_frame(dec)))
+		idr_pic_id != dec->idr_pic_id) && (ret = end_access_unit(dec)))
 		return ret;
 
 	// compute Top/BottomFieldOrderCnt (8.2.1), don't change the outer 3-branch structure
@@ -1279,8 +1281,8 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 		pic_order_cnt_lsb = get_uv(&dec->gb, sps->log2_max_pic_order_cnt_lsb);
 		if (t->pps.bottom_field_pic_order_in_frame_present_flag && !t->field_pic_flag)
 			delta_pic_order_cnt_bottom = get_se32(&dec->gb, (-1u << 31) + 1, (1u << 31) - 1);
-		if (dec->currPic[view_id] >= 0 && (pic_order_cnt_lsb != dec->pic_order_cnt_lsb[view_id] ||
-			delta_pic_order_cnt_bottom != dec->delta_pic_order_cnt_bottom[view_id]) && (ret = end_frame(dec)))
+		if (dec->currPic[view_id] >= 0 && (pic_order_cnt_lsb != dec->pic_order_cnt_lsb ||
+			delta_pic_order_cnt_bottom != dec->delta_pic_order_cnt_bottom) && (ret = end_access_unit(dec)))
 			return ret;
 		int PrevRefFrameNum = dec->IdrPicFlag ? 0 : dec->PrevRefFrameNum[view_id];
 		FrameNum = dec->IdrPicFlag ? 0 : PrevRefFrameNum + 1 + ((frame_num - PrevRefFrameNum - 1) & FrameNumMask); // PrevRefFrameNum=frame_num=0 for IDR (7.4.3)
@@ -1304,8 +1306,8 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 				log_dec(dec, ", delta1: %d", delta_pic_order_cnt1);
 			}
 		}
-		if (dec->currPic[view_id] >= 0 && (delta_pic_order_cnt0 != dec->delta_pic_order_cnt0[view_id] ||
-			delta_pic_order_cnt1 != dec->delta_pic_order_cnt1[view_id]) && (ret = end_frame(dec)))
+		if (dec->currPic[view_id] >= 0 && (delta_pic_order_cnt0 != dec->delta_pic_order_cnt0 ||
+			delta_pic_order_cnt1 != dec->delta_pic_order_cnt1) && (ret = end_access_unit(dec)))
 			return ret;
 		int PrevRefFrameNum = dec->IdrPicFlag ? 0 : dec->PrevRefFrameNum[view_id];
 		FrameNum = dec->IdrPicFlag ? 0 : PrevRefFrameNum + 1 + ((frame_num - PrevRefFrameNum - 1) & FrameNumMask); // PrevRefFrameNum=frame_num=0 for IDR (7.4.3)
@@ -1336,7 +1338,7 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 	uint64_t side = dec->base_views ^ -view_id;
 	if (currPic < 0) {
 		if (otherPic >= 0 && TopFieldOrderCnt != (int32_t)dec->FieldOrderCnt[otherPic][0] &&
-			(ret = end_frame(dec)))
+			(ret = end_access_unit(dec)))
 			return ret;
 		if (view_id && !~dec->base_views) {
 			if ((ret = update_ref_caps(dec, 1)))
@@ -1358,13 +1360,13 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 		
 		// nothing fails past this point
 		dec->FrameNums[currPic] = FrameNum;
-		dec->pic_parameter_set_id[view_id] = pic_parameter_set_id;
+		dec->pic_parameter_set_id = pic_parameter_set_id;
 		dec->is_curr_ref[view_id] = dec->nal_ref_idc != 0;
-		dec->idr_pic_id[view_id] = idr_pic_id;
-		dec->pic_order_cnt_lsb[view_id] = pic_order_cnt_lsb;
-		dec->delta_pic_order_cnt_bottom[view_id] = delta_pic_order_cnt_bottom;
-		dec->delta_pic_order_cnt0[view_id] = delta_pic_order_cnt0;
-		dec->delta_pic_order_cnt1[view_id] = delta_pic_order_cnt1;
+		dec->idr_pic_id = idr_pic_id;
+		dec->pic_order_cnt_lsb = pic_order_cnt_lsb;
+		dec->delta_pic_order_cnt_bottom = delta_pic_order_cnt_bottom;
+		dec->delta_pic_order_cnt0 = delta_pic_order_cnt0;
+		dec->delta_pic_order_cnt1 = delta_pic_order_cnt1;
 	}
 	
 	// ignore slices of complete views (e.g. concealed for inter-view prediction)
@@ -1380,6 +1382,7 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 	}
 	if (!view_id)
 		dec->inter_view_ref = dec->inter_view_flag;
+	dec->last_view_id = view_id;
 	
 	// P/B slices
 	int no_refs = 0;
@@ -1489,19 +1492,22 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 
 
 /**
- * AUDs are ignored outside logging, so that the behavior is equal whether they
- * are included or not, hence a present AUD cannot cover an otherwise bug.
+ * In rare cases with missing views, AUDs are the only way to tell two
+ * consecutive IDRs apart.
  */
-#if VARIANT == LOGS
-	int parse_access_unit_delimiter_log(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
-		const char *primary_pic_type_names[8] =
+int ADD_VARIANT(parse_access_unit_delimiter)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
+	int ret = end_access_unit(dec);
+	if (ret)
+		return ret;
+	#if VARIANT == LOGS
+		static const char * const primary_pic_type_names[8] =
 			{"I", "I,P", "I,P,B", "SI", "SI,SP", "I,SI", "I,SI,P,SP", "I,SI,P,SP,B"};
 		int primary_pic_type = get_uv(&dec->gb, 3);
 		log_dec(dec, "  primary_pic_type: %u # %s\n",
 			primary_pic_type, primary_pic_type_names[primary_pic_type]);
-		return print_dec(dec, "  decode_NAL_result: %s\n", 0);
-	}
-#endif
+	#endif
+	return print_dec(dec, "  decode_NAL_result: %s\n", 0);
+}
 
 
 

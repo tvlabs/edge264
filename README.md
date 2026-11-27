@@ -324,7 +324,7 @@ Bug fixes should preferably provide test streams that can demonstrate fixing sai
 | All supported types of NAL units with/without logging | All OK | supp-nals |
 | All unsupported types of NAL units with/without logging | All unsupp | unsupp-nals |
 | Maximal header log-wise | All OK | max-logs |
-| All conditions for detecting the start of a new frame or view, in any order of views | 1 error, check output order | frame-detection |
+| All conditions for detecting the start of a new frame or view, in any order of views but without interleaving their slices, AUDs, and access units each missing a different view (S5) | 1 error, check output order, consecutive IDR access units missing different views split only by an AUD | frame-detection |
 | nal_ref_idc=0 on NAL types 5, 6, 7, 8, 9, 10, 11, 12 and 15 | All OK | nal-ref-idc-0 |
 | All inference cases of scaling lists at SPS and PPS levels (Table 7-2) | All OK, check output samples | scaling-lists |
 | Surrounding the CPB/frame buffers with protected memory | All OK | page-boundaries |
@@ -433,7 +433,7 @@ Bug fixes should preferably provide test streams that can demonstrate fixing sai
 | All wrong combinations of non_idr_flag with nal_unit_type=1/5 and nal_ref_idc=0/1 |  |  |
 | nal_unit_type=14 then filler unit then nal_unit_type=1/5 |  |  |
 | An nal_unit_type=5 view paired with a non_idr_flag=0 P view, or a non_idr_flag=1 view | All OK, an IDR in either view starts a new GOP for both views, which keep pairing (E5) | bumping-mvc |
-| Missing a base or non-base view | All OK, the other view is output alone (E1, E2), in POC order even when the views bump at different times (E8) | bumping-mvc |
+| Missing a base or non-base view | All OK, the other view is output alone (E1, E2), in POC order even when the views bump at different times (E8), and an IDR access unit missing either view keeps the next ones paired (E9a, E9b) | bumping-mvc |
 | Receiving an SSPS yet only base views then |  |  |
 | 16 ref base views while non base are non-refs |  |  |
 | An SSPS with different pic_width_in_mbs/pic_height_in_mbs/chroma_format_idc than its SPS |  |  |
@@ -457,6 +457,7 @@ Bug fixes should preferably provide test streams that can demonstrate fixing sai
 | A GOP16 hierarchical-B pyramid signalling 16 references per view, from edge264-mvc (JMVC) | All OK, 32 pairs, references capped at 8 per view | mvc-gop16-dpb-cabac, mvc-gop16-dpb-cavlc |
 | Non-base B slices in spatial direct mode with the inter-view reference in RefPicList1[0], from edge264-mvc (JMVC) | All OK, 9 pairs matching JMVC, colZeroFlag staying 0 (G.8.4) | interview-colocated |
 | A non-base B slice with a single temporal reference, from edge264-mvc | All OK, 2 pairs, RefPicList1[0] staying temporal since the inter-view reference is appended after the RefPicList1 swap (G.8.2) | mvc-interview-reflist |
+| Short IDR sequences with a 4-bit POC, two consecutive IDR access units having identical headers, from edge264-mvc (3D Blu-ray menu replica) | All OK, 320 pairs, the return to the base view starting the second IDR access unit (G.7.4.1.2.4) | mvc-same-poc-pairing |
 
 | Error recovery tests | Expected | Test files |
 | --- | --- | --- |

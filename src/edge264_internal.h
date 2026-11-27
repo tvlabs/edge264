@@ -380,8 +380,8 @@ typedef struct Edge264Context {
  * _ sequence: reinits at each flush, end of buffer, end of sequence NAL, or
  *   change of frame format in SPS
  * _ GOP: splits at an IDR frame or after a frame with mmco5
- * _ frame: one access unit, active while currPic[0]>=0 or currPic[1]>=0,
- *   ends when the next one starts or at the end of sequence
+ * _ access unit: active while currPic[0]>=0 or currPic[1]>=0, ends when the
+ *   next one starts or at the end of sequence
  *
  * The frame buffer stores empty and used frames with a Structure Of Arrays
  * pattern, while using as few arrays as possible to prevent impossible storage
@@ -490,23 +490,24 @@ typedef struct Edge264Decoder {
 	uint64_t prev_long_term_frames; // bitfield for indices of long-term/non-existing references before decoding current view
 	union { int8_t prev_LongTermFrameIdx[64]; i8x16 prev_LongTermFrameIdx_v[4]; }; // values before decoding current view
 	
-	// frame scope
+	// access unit scope
 	int8_t currPic[2]; // [view], slot of each view of the current frame, or -1 if absent
 	int8_t is_curr_ref[2]; // [view], nal_ref_idc != 0
 	int8_t is_idr_frame;
-	int8_t is_mmco5_frame; // applied by end_frame to all views
+	int8_t is_mmco5_frame; // applied by end_access_unit to all views
 	int8_t inter_view_ref; // 0..1, inter_view_flag of the base view
-	int8_t pic_parameter_set_id[2]; // [view], for detecting new frames
-	int32_t idr_pic_id[2]; // [view], for detecting new frames
-	int32_t pic_order_cnt_lsb[2]; // [view], for detecting new frames
-	int32_t delta_pic_order_cnt_bottom[2]; // [view], for detecting new frames
-	int32_t delta_pic_order_cnt0[2]; // [view], for detecting new frames
-	int32_t delta_pic_order_cnt1[2]; // [view], for detecting new frames
+	int8_t last_view_id; // 0..1, view of the last slice accepted
+	int8_t pic_parameter_set_id; // of the last view entered, for detecting new access units
+	int32_t idr_pic_id; // of the last view entered, for detecting new access units
+	int32_t pic_order_cnt_lsb; // of the last view entered, for detecting new access units
+	int32_t delta_pic_order_cnt_bottom; // of the last view entered, for detecting new access units
+	int32_t delta_pic_order_cnt0; // of the last view entered, for detecting new access units
+	int32_t delta_pic_order_cnt1; // of the last view entered, for detecting new access units
 	int64_t frame_top_poc; // POC of the current frame, withheld by get_frame until the frame ends
 	int64_t frame_bottom_poc;
-	uint64_t next_short_term_frames; // short-term/non-existing references to apply at end_frame
-	uint64_t next_long_term_frames; // long-term/non-existing references to apply at end_frame
-	union { int8_t next_LongTermFrameIdx[64]; i8x16 next_LongTermFrameIdx_v[4]; }; // to apply at end_frame
+	uint64_t next_short_term_frames; // short-term/non-existing references to apply at end_access_unit
+	uint64_t next_long_term_frames; // long-term/non-existing references to apply at end_access_unit
+	union { int8_t next_LongTermFrameIdx[64]; i8x16 next_LongTermFrameIdx_v[4]; }; // to apply at end_access_unit
 } Edge264Decoder;
 
 
@@ -1516,6 +1517,9 @@ int parse_slice_layer_without_partitioning(Edge264Decoder *dec, Edge264UnrefCb u
 int parse_slice_layer_without_partitioning_v2(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
 int parse_slice_layer_without_partitioning_v3(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
 int parse_slice_layer_without_partitioning_log(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
+int parse_access_unit_delimiter(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
+int parse_access_unit_delimiter_v2(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
+int parse_access_unit_delimiter_v3(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
 int parse_access_unit_delimiter_log(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
 int parse_sei_log(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
 int parse_nal_unit_header_extension(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);

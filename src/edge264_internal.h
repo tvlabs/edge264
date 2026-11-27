@@ -266,6 +266,7 @@ typedef struct {
 	int8_t FilterOffsetB; // -12..12
 	uint8_t ChromaArrayType; // 0..3
 	uint8_t direct_8x8_inference_flag; // 0..1
+	uint8_t col_short_term; // 0..1, RefPicList[1][0] is a short-term ref (inter-view refs are not, G.8.4)
 	uint8_t cabac_init_idc; // 0..3
 	int8_t next_deblock_idc; // -1..63, -1 if next_deblock_addr is not written back to dec, currPic otherwise
 	uint8_t frame_flip_bit; // 0..1
@@ -302,7 +303,6 @@ typedef struct Edge264Context {
 	Edge264Task t; // must be first in struct to use the same pointer for bitstream functions
 	int8_t thread_id; // -1..15
 	uint8_t mb_qp_delta_nz; // 0..1
-	uint8_t col_short_term; // 0..1
 	uint16_t mbx;
 	uint16_t mby;
 	int32_t CurrMbAddr;

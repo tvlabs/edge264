@@ -429,7 +429,6 @@ static void initialize_context(Edge264Context *ctx, int currPic)
 	int max0 = ctx->t.pps.num_ref_idx_active[0] - 1;
 	int max1 = ctx->t.slice_type == 0 ? -1 : ctx->t.pps.num_ref_idx_active[1] - 1;
 	ctx->clip_ref_idx_v = (i8x8){max0, max0, max0, max0, max1, max1, max1, max1};
-	ctx->col_short_term = 0;
 	for (int i = 0; i < 32; i++)
 		ctx->DistScaleFactor[i] = 256;
 	ctx->MapPicToList0_v[0] = ctx->MapPicToList0_v[1] = ctx->MapPicToList0_v[2] = ctx->MapPicToList0_v[3] = (i8x16){}; // FIXME pictures not found in RefPicList0 should point to self
@@ -439,7 +438,6 @@ static void initialize_context(Edge264Context *ctx, int currPic)
 	// B slices
 	if (ctx->t.slice_type == 1) {
 		ctx->mbCol = ctx->t.mbCol_buffer + mb_offset;
-		ctx->col_short_term = 1 & ~(ctx->t.prev_long_term_frames >> ctx->t.RefPicList[1][0]);
 		
 		// initializations for temporal prediction and implicit weights
 		int rangeL1 = ctx->t.pps.num_ref_idx_active[1];
@@ -1178,6 +1176,8 @@ static void initialize_task(Edge264Decoder *dec, Edge264SeqParameterSet *sps, Ed
 	t->prev_long_term_frames = dec->prev_long_term_frames & ~dec->prev_short_term_frames; // mask of only long-term frames
 	if (t->slice_type == 1) { // B slices
 		t->mbCol_buffer = (Edge264Macroblock *)dec->mb_buffers[t->RefPicList[1][0]];
+		uint64_t side = dec->base_views ^ -(~dec->base_views >> currPic & 1);
+		t->col_short_term = (side & ~t->prev_long_term_frames) >> t->RefPicList[1][0] & 1;
 		if (t->pps.weighted_bipred_idc == 2 || !t->direct_spatial_mv_pred_flag) {
 			int64_t PicOrderCnt = minll(dec->FieldOrderCnt[currPic][0], dec->FieldOrderCnt[currPic][1]);
 			for (int i = 0; i < 64; i++) // spec limits differences to 16 bits (8.2.1)

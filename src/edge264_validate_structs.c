@@ -150,6 +150,7 @@ static void ASNAME(Edge264Task_fields)(const Edge264Task *t) {
 	ASCHECK(t->FilterOffsetB >= -12 && t->FilterOffsetB <= 12);
 	ASCHECK(t->ChromaArrayType <= 3);
 	ASCHECK((t->direct_8x8_inference_flag & ~1) == 0);
+	ASCHECK((t->col_short_term & ~1) == 0);
 	ASCHECK(t->cabac_init_idc <= 3);
 	ASCHECK(t->next_deblock_idc >= -1 && t->next_deblock_idc <= 63);
 	ASCHECK((t->frame_flip_bit & ~1) == 0);
@@ -213,7 +214,6 @@ static void ASNAME(Edge264Context_fields)(const Edge264Context *ctx, int decodin
 	int S = sizeof(Edge264Macroblock);
 	ASCHECK(ctx->thread_id >= -1 && ctx->thread_id <= 15);
 	// mb_qp_delta_nz is checked in Edge264Context_cabac
-	ASCHECK((ctx->col_short_term & ~1) == 0);
 	ASCHECK(ctx->mbx < W);
 	ASCHECK(ctx->mby < H + !decoding);
 	ASCHECK(ctx->CurrMbAddr == ctx->mbx + ctx->mby * W);

@@ -455,7 +455,7 @@ Bug fixes should preferably provide test streams that can demonstrate fixing sai
 | A base view bumping 16 references at once while the non-base view keeps 16 frames unbumped | All OK, 40 pairs in POC order without livelock | mvc-unpaired-livelock |
 | Both views with 16 references and a reordering depth of 16 | All OK, 54 pairs in POC order | two-view-storage |
 | A GOP16 hierarchical-B pyramid signalling 16 references per view, from edge264-mvc (JMVC) | All OK, 32 pairs, references capped at 8 per view | mvc-gop16-dpb-cabac, mvc-gop16-dpb-cavlc |
-| Non-base B slices in spatial direct mode with the inter-view reference in RefPicList1[0], from edge264-mvc (JMVC) | All OK, 9 pairs | interview-colocated |
+| Non-base B slices in spatial direct mode with the inter-view reference in RefPicList1[0], from edge264-mvc (JMVC) | All OK, 9 pairs matching JMVC, colZeroFlag staying 0 (G.8.4) | interview-colocated |
 
 | Error recovery tests | Expected | Test files |
 | --- | --- | --- |

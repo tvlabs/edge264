@@ -1016,8 +1016,6 @@ static int parse_ref_pic_list_modification(Edge264Decoder *dec, Edge264SeqParame
 			count[best >> 16]++;
 		}
 	}
-	if (dec->nal_unit_type == 20 && dec->inter_view_ref && dec->currPic[0] >= 0)
-		t->RefPicList[0][size++] = dec->currPic[0]; // inter-view ref (G.8.2.1)
 	
 	// fill RefPicListL1 by swapping before/after references
 	for (int src = 0; src < size; src++) {
@@ -1069,6 +1067,13 @@ static int parse_ref_pic_list_modification(Edge264Decoder *dec, Edge264SeqParame
 		t->RefPicList[1][0] = t->RefPicList[0][1];
 		t->RefPicList[1][1] = t->RefPicList[0][0];
 	}
+	
+	// append the inter-view ref after the temporal lists are complete (G.8.2)
+	if (dec->nal_unit_type == 20 && dec->inter_view_ref && dec->currPic[0] >= 0) {
+		t->RefPicList[0][size] = t->RefPicList[1][size] = dec->currPic[0];
+		size++;
+	}
+	
 	i8x16 fallback = set8(t->RefPicList[0][0]); // closest reference
 	// parse the ref_pic_list_modification() header
 	for (int l = 0; l <= t->slice_type; l++) {

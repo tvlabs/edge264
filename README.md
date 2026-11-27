@@ -456,6 +456,7 @@ Bug fixes should preferably provide test streams that can demonstrate fixing sai
 | Both views with 16 references and a reordering depth of 16 | All OK, 54 pairs in POC order | two-view-storage |
 | A GOP16 hierarchical-B pyramid signalling 16 references per view, from edge264-mvc (JMVC) | All OK, 32 pairs, references capped at 8 per view | mvc-gop16-dpb-cabac, mvc-gop16-dpb-cavlc |
 | Non-base B slices in spatial direct mode with the inter-view reference in RefPicList1[0], from edge264-mvc (JMVC) | All OK, 9 pairs matching JMVC, colZeroFlag staying 0 (G.8.4) | interview-colocated |
+| A non-base B slice with a single temporal reference, from edge264-mvc | All OK, 2 pairs, RefPicList1[0] staying temporal since the inter-view reference is appended after the RefPicList1 swap (G.8.2) | mvc-interview-reflist |
 
 | Error recovery tests | Expected | Test files |
 | --- | --- | --- |

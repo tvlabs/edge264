@@ -643,9 +643,10 @@ int main(int argc, char *argv[]) {
 	test("tests/two-view-storage", NULL, 0x30d3b32f);
 	test("tests/mvc-gop16-dpb-cabac", NULL, 0xd56bafff);
 	test("tests/mvc-gop16-dpb-cavlc", NULL, 0xd10b501b);
-	test("tests/poc-overflow", NULL, 0x2ba5c902);
+	test("tests/poc-overflow", NULL, 0xf67f8641);
 	test("tests/reflist-num-overflow", log_pass, 0xcb70c44a);
 	test("tests/interview-colocated", NULL, 0x2bc55179);
+	test("tests/mvc-interview-reflist", NULL, 0xa40673ec);
 	test("tests/long-subset-sps", log_pass, 0x07febd04);
 	test("conformance/AVCv1/AUD_MW_E", NULL, 0x7c4f9ffe);
 	test("conformance/AVCv1/BA1_FT_C", NULL, 0x420267fc);

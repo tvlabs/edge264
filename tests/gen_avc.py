@@ -181,16 +181,23 @@ def gen_slice_layer_without_partitioning(bits, f, slice):
 					bits = gen_ue(bits, diff if field == "lref" else abs(diff) - 1)
 				bits = gen_ue(bits, 3)
 		if "explicit_weights_l0" in vars(slice):
-			bits = gen_ue(bits, int(re.findall(r"\d+", slice.explicit_weights_l0[0].Y)[1]))
-			bits = gen_ue(bits, int(re.findall(r"\d+", slice.explicit_weights_l0[0].Cb)[1]))
+			bits = gen_ue(bits, int(re.findall(r"\d+", slice.explicit_weights_l0[0]["Y"])[1]))
+			bits = gen_ue(bits, int(re.findall(r"\d+", slice.explicit_weights_l0[0]["Cb"])[1]))
 			for i in range(slice_type + 1):
 				for ref in map_dicts(vars(slice)[f"explicit_weights_l{i}"]):
-					for plane in ("Y", "Cb", "Cr"):
-						weight, denom, offset = map(int, re.findall(r"\-?\d+", vars(ref)[plane]))
-						bits = bits << 1 | int(weight != 2 ** denom or offset != 0)
-						if weight != 2 ** denom or offset != 0:
-							bits = gen_se(bits, weight)
-							bits = gen_se(bits, offset)
+					wY, dY, oY = map(int, re.findall(r"\-?\d+", ref.Y))
+					bits = bits << 1 | int(wY != 2 ** dY or oY != 0)
+					if wY != 2 ** dY or oY != 0:
+						bits = gen_se(bits, wY)
+						bits = gen_se(bits, oY)
+					wCb, dC, oCb = map(int, re.findall(r"\-?\d+", ref.Cb))
+					wCr, dC, oCr = map(int, re.findall(r"\-?\d+", ref.Cr))
+					bits = bits << 1 | int(wCb != 2 ** dC or oCb != 0 or wCr != 2 ** dC or oCr != 0)
+					if wCb != 2 ** dC or oCb != 0 or wCr != 2 ** dC or oCr != 0:
+						bits = gen_se(bits, wCb)
+						bits = gen_se(bits, oCb)
+						bits = gen_se(bits, wCr)
+						bits = gen_se(bits, oCr)
 	if slice.nal_ref_idc:
 		if IdrPicFlag:
 			bits = bits << 1 | slice.no_output_of_prior_pics_flag

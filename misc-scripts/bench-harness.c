@@ -2,12 +2,14 @@
  * Decoding benchmark harness for misc-scripts/bench.py, built against the
  * headers and libedge264.a of each benchmarked commit.
  *
- * Usage: bench-harness file.264 [-c]
- * Loads the whole file in memory first, then decodes it single-threaded and
- * prints one line "frames=N cpu_ns=T wall_ns=T rss_kb=M res=R", where cpu_ns is
- * the thread CPU time spent in edge264 calls only. With -c it also prints the
- * CRC-32C of all output frames (hash_frame, as in edge264_check), to check that
- * commits agree, outside of the timed calls.
+ * Usage: bench-harness file.264 [-c] [-t threads]
+ * Loads the whole file in memory first, then decodes it (single-threaded by
+ * default, -t is passed to edge264_alloc) and prints one line "frames=N
+ * cpu_ns=T proc_ns=T wall_ns=T rss_kb=M res=R", where cpu_ns is the CPU time of
+ * the calling thread in edge264 calls only, and proc_ns the CPU time of all
+ * threads during decoding. With -c it also prints the CRC-32C of all output
+ * frames (hash_frame, as in edge264_check), to check that commits agree,
+ * outside of the timed calls.
  */
 #include <errno.h>
 #include <sys/resource.h>
@@ -20,11 +22,19 @@ static int64_t now_ns(clockid_t clock) {
 }
 
 int main(int argc, char *argv[]) {
+	int do_crc = 0, n_threads = 0;
+	for (int i = 2; i < argc; i++) {
+		if (strcmp(argv[i], "-c") == 0)
+			do_crc = 1;
+		else if (strcmp(argv[i], "-t") == 0 && i + 1 < argc)
+			n_threads = atoi(argv[++i]);
+		else
+			argc = 0;
+	}
 	if (argc < 2) {
-		fprintf(stderr, "Usage: %s file.264 [-c]\n", argv[0]);
+		fprintf(stderr, "Usage: %s file.264 [-c] [-t threads]\n", argv[0]);
 		return 2;
 	}
-	int do_crc = argc > 2 && strcmp(argv[2], "-c") == 0;
 
 	// load the whole file so that reading and page faults are not timed
 	FILE *f = fopen(argv[1], "rb");
@@ -44,7 +54,7 @@ int main(int argc, char *argv[]) {
 	memset(buf + size, 0, 16);
 	const uint8_t *end0 = buf + size;
 
-	Edge264Decoder *dec = edge264_alloc(0, NULL, NULL, 0, NULL, NULL, NULL);
+	Edge264Decoder *dec = edge264_alloc(n_threads, NULL, NULL, 0, NULL, NULL, NULL);
 	if (dec == NULL) {
 		fprintf(stderr, "edge264_alloc failed\n");
 		return 2;
@@ -52,7 +62,7 @@ int main(int argc, char *argv[]) {
 	Edge264Frame out;
 	uint32_t crc = 0xffffffff;
 	long frames = 0;
-	int64_t cpu = 0, wall0 = now_ns(CLOCK_MONOTONIC);
+	int64_t cpu = 0, proc0 = now_ns(CLOCK_PROCESS_CPUTIME_ID), wall0 = now_ns(CLOCK_MONOTONIC);
 	const uint8_t *nal = edge264_find_start_code(buf, end0, 0);
 	nal += 3 + (nal + 2 < end0 && nal[2] == 0);
 	int res;
@@ -73,6 +83,7 @@ int main(int argc, char *argv[]) {
 	} while (res == 0 || res == ENOBUFS);
 	int64_t wall = now_ns(CLOCK_MONOTONIC) - wall0;
 	edge264_free(&dec);
+	int64_t proc = now_ns(CLOCK_PROCESS_CPUTIME_ID) - proc0;
 
 	struct rusage ru;
 	getrusage(RUSAGE_SELF, &ru);
@@ -81,7 +92,7 @@ int main(int argc, char *argv[]) {
 	#else
 		long rss_kb = ru.ru_maxrss;
 	#endif
-	printf("frames=%ld cpu_ns=%lld wall_ns=%lld rss_kb=%ld res=%d", frames, (long long)cpu, (long long)wall, rss_kb, res);
+	printf("frames=%ld cpu_ns=%lld proc_ns=%lld wall_ns=%lld rss_kb=%ld res=%d", frames, (long long)cpu, (long long)proc, (long long)wall, rss_kb, res);
 	if (do_crc)
 		printf(" crc=%08x", crc);
 	printf("\n");

@@ -130,7 +130,7 @@ Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg,
 	// select parser functions based on CPU capabilities and logs mode
 	dec->worker_loop = ADD_VARIANT(worker_loop);
 	for (int i = 0; i < 32; i++)
-		dec->parse_nal_unit[i] = unsup_NAL;
+		dec->parse_nal_unit[i] = i < 24 ? unsup_NAL : ignore_NAL; // 24..31 are unspecified and ignored (7.4.1)
 	dec->parse_nal_unit[1] = dec->parse_nal_unit[5] = ADD_VARIANT(parse_slice_layer_without_partitioning);
 	dec->parse_nal_unit[6] = dec->parse_nal_unit[11] = dec->parse_nal_unit[12] = ignore_NAL;
 	dec->parse_nal_unit[9] = parse_access_unit_delimiter;
@@ -175,7 +175,7 @@ Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg,
 	#ifdef HAS_LOGS
 		if (log_cb) {
 			for (int i = 0; i < 32; i++)
-				dec->parse_nal_unit[i] = unsup_NAL_log;
+				dec->parse_nal_unit[i] = i < 24 ? unsup_NAL_log : ignore_NAL_log;
 			dec->parse_nal_unit[1] = dec->parse_nal_unit[5] = parse_slice_layer_without_partitioning_log;
 			dec->parse_nal_unit[6] = parse_sei_log;
 			dec->parse_nal_unit[7] = dec->parse_nal_unit[15] = parse_seq_parameter_set_log;

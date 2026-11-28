@@ -554,10 +554,8 @@ int main(int argc, char *argv[]) {
 	test_page_boundaries();
 	test_intra_decoding();
 	test_inter_decoding();
-	test("tests/supp-nals", NULL, 0x0388327a);
-	test("tests/unsupp-nals", NULL, 0xbd1da65d);
-	test("tests/supp-nals", NULL, 0x0388327a);
-	test("tests/unsupp-nals", NULL, 0xbd1da65d);
+	test("tests/supp-nals", NULL, 0x0d2bceee);
+	test("tests/unsupp-nals", NULL, 0x96e1141c);
 	test("tests/max-logs", log_max, 0x5afb0e05);
 	test("tests/frame-detection", NULL, 0x12603e05);
 	test("tests/nal-ref-idc-0", NULL, 0x7b59bffd);

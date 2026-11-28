@@ -382,14 +382,14 @@ _TESTS_YAML := $(wildcard tests/*.yaml)
 _TESTS_264  := $(patsubst %.yaml,%.264,$(_TESTS_YAML))
 _FILES_YUV  := $(patsubst %.264,%.yuv,$(FILES))
 
-.PHONY: conformance
-conformance:
-	$(Q)rm -rf conformance.tmp conformance.tar.gz
-	$(Q)curl -fL -o conformance.tar.gz https://github.com/traffaillac/h264-conformance-bitstreams/archive/refs/heads/main.tar.gz
-	$(Q)mkdir conformance.tmp
-	$(Q)tar -xzf conformance.tar.gz --strip-components=1 -C conformance.tmp
-	$(Q)rm -rf conformance conformance.tar.gz
-	$(Q)mv conformance.tmp conformance
+.PHONY: conformance benchmarking
+conformance benchmarking:
+	$(Q)rm -rf $@.tmp $@.tar.gz
+	$(Q)curl -fL -o $@.tar.gz https://github.com/traffaillac/h264-$@-bitstreams/archive/refs/heads/main.tar.gz
+	$(Q)mkdir $@.tmp
+	$(Q)tar -xzf $@.tar.gz --strip-components=1 -C $@.tmp
+	$(Q)rm -rf $@ $@.tar.gz
+	$(Q)mv $@.tmp $@
 
 .PHONY: gentests
 gentests:
@@ -481,17 +481,18 @@ help:
 	@echo "Usage: make [TARGET] [PARAMETERS]"
 	@echo ""
 	@echo "Main targets:"
-	@echo "  all         Build the library (+ executables if BUILDTOOLS=yes)"
-	@echo "  install     Install library, header and pkg-config file"
-	@echo "  uninstall   Remove installed files"
-	@echo "  clean       Remove build artifacts"
-	@echo "  check       Run automated tests (edge264_check)"
-	@echo "  conformance Download conformance bitstreams for check"
-	@echo "  gentests    Generate .264 test bitstreams from .yaml files"
-	@echo "  genyuv      Generate reference .yuv files with JM (FILES=\"a.264 b.264\")"
-	@echo "  validate    Run formal proofs with CBMC"
-	@echo "  dist        Create edge264-$(_VERSION).tar.gz from git HEAD"
-	@echo "  help        Show this help"
+	@echo "  all          Build the library (+ executables if BUILDTOOLS=yes)"
+	@echo "  install      Install library, header and pkg-config file"
+	@echo "  uninstall    Remove installed files"
+	@echo "  clean        Remove build artifacts"
+	@echo "  check        Run automated tests (edge264_check)"
+	@echo "  conformance  Download conformance bitstreams for check"
+	@echo "  benchmarking Download benchmarking bitstreams for misc-scripts/bench.py"
+	@echo "  gentests     Generate .264 test bitstreams from .yaml files"
+	@echo "  genyuv       Generate reference .yuv files with JM (FILES=\"a.264 b.264\")"
+	@echo "  validate     Run formal proofs with CBMC"
+	@echo "  dist         Create edge264-$(_VERSION).tar.gz from git HEAD"
+	@echo "  help         Show this help"
 	@echo ""
 	@echo "Current parameters:"
 	@echo "  CC=$(CC)"

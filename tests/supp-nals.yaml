@@ -175,6 +175,12 @@
 - nal_ref_idc: 3
   nal_unit_type: 12
 
+- nal_ref_idc: 0
+  nal_unit_type: 24 # unspecified, ignored
+
+- nal_ref_idc: 0
+  nal_unit_type: 31 # unspecified, ignored
+
 - nal_ref_idc: 3
   nal_unit_type: 10
 

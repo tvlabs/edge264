@@ -576,6 +576,70 @@ static always_inline int clip3(int a, int b, int c) { return mins(maxs(c, a), b)
 
 
 /**
+ * CRC-32C hashing of complete frames. Initialize with anything except 0
+ */
+#if defined(__ARM_FEATURE_CRC32)
+	#include <arm_acle.h>
+	#define crc32c_u32 __crc32cw
+#elif defined(__SSE4_2__)
+	#include <nmmintrin.h>
+	#define crc32c_u32 _mm_crc32_u32
+#else
+	static inline uint32_t crc32c_u32(uint32_t crc, uint32_t word) {
+		crc ^= word;
+		for (int k = 0; k < 32; k++)
+			crc = (crc >> 1) ^ (0x82f63b78 & -(crc & 1));
+		return crc;
+	}
+#endif
+static inline uint32_t crc32c(uint32_t crc, const uint32_t *buf, size_t n) {
+	for (size_t i = 0; i < n; i++)
+		crc = crc32c_u32(crc, buf[i]);
+	return crc;
+}
+
+static inline uint32_t hash_frame(uint32_t crc, const Edge264Frame *frame) {
+	_Static_assert(offsetof(Edge264Frame, return_arg) - offsetof(Edge264Frame, bit_depth_Y) == 32, "fields must fill 8 words");
+	Edge264Frame f;
+	memcpy(&f, frame, sizeof(f));
+	memset(&f.stride_Y, 0, offsetof(Edge264Frame, FrameId) - offsetof(Edge264Frame, stride_Y));
+	crc = crc32c(crc, (const uint32_t *)&f.bit_depth_Y, 8);
+
+	for (int view = 0; view < 2; view++) {
+		const uint8_t * const *planes = view ? f.samples_mvc : f.samples;
+		if (planes[0] == NULL)
+			continue;
+		for (int iYCbCr = 0; iYCbCr < 3; iYCbCr++) {
+			int row = iYCbCr == 0 ? f.width_Y << (f.bit_depth_Y > 8) : f.width_C << (f.bit_depth_C > 8);
+			int height = iYCbCr == 0 ? f.height_Y : f.height_C;
+			int stride = iYCbCr == 0 ? frame->stride_Y : frame->stride_C;
+			for (int y = 0; y < height; y++) {
+				const uint8_t *p = planes[iYCbCr] + y * stride;
+				// alignment is stable across systems since samples buffer is 16-byte aligned
+				int lead = mins(-(uintptr_t)p & 3, row);
+				int trail = (row - lead) & 3;
+				const uint8_t *aligned = p + lead;
+				int words = (row - lead) >> 2;
+				uint32_t word = 0;
+				if (lead > 0) {
+					memcpy(&word, p, lead);
+					crc = crc32c_u32(crc, word);
+				}
+				crc = crc32c(crc, (const uint32_t *)aligned, words);
+				if (trail > 0) {
+					word = 0;
+					memcpy(&word, aligned + words * 4, trail);
+					crc = crc32c_u32(crc, word);
+				}
+			}
+		}
+	}
+	return crc;
+}
+
+
+
+/**
  * Constants that are common to several files
  */
 static const i8x16 scan_4x4[2] = {

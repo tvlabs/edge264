@@ -2,7 +2,7 @@
 
 edge264 is an H.264/AVC cross-platform open-source decoder, focused on **speed** and **ease-of-use**.
 
-It grew up as a research effort on new software engineering practices, most notably the use of C vector extensions to replace hand-crafted assembly. As such it is slowly but steadily progressing towards production-readiness, with a target 1.0 release and API-freeze on **29 January 2027** (see the [roadmap](#roadmap)).
+It grew up as a research effort on new software engineering practices. It is now steadily progressing towards production-readiness, with a target 1.0 release and API-freeze on **29 January 2027** (see the [roadmap](#roadmap)).
 
 ![](README-benchmark.svg)
 
@@ -290,7 +290,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 
 # Programming techniques
 
-I started edge264 to experiment on new programming techniques to improve performance and code size over existing decoders, and presented a few of these techniques at [FOSDEM'24](https://fosdem.org/2024/schedule/event/fosdem-2024-2931-innovations-in-h-264-avc-software-decoding-architecture-and-optimization-of-a-block-based-video-decoder-to-reach-10-faster-speed-and-3x-code-reduction-over-the-state-of-the-art-/), [FOSDEM'25](https://fosdem.org/2025/schedule/event/fosdem-2025-5455-more-innovations-in-h-264-avc-software-decoding/) and [FOSDEM'26](https://fosdem.org/2026/schedule/event/ADXJMU-innovations-with-yaml-cabac-simd-in-h264-decoding/).
+edge264 carries a goal of experimenting and disseminating programming techniques unusual in state-of-the-art decoders. These techniques were presented at [FOSDEM'24](https://fosdem.org/2024/schedule/event/fosdem-2024-2931-innovations-in-h-264-avc-software-decoding-architecture-and-optimization-of-a-block-based-video-decoder-to-reach-10-faster-speed-and-3x-code-reduction-over-the-state-of-the-art-/), [FOSDEM'25](https://fosdem.org/2025/schedule/event/fosdem-2025-5455-more-innovations-in-h-264-avc-software-decoding/) and [FOSDEM'26](https://fosdem.org/2026/schedule/event/ADXJMU-innovations-with-yaml-cabac-simd-in-h264-decoding/).
 
 1. [Single header file](src/edge264_internal.h) - It contains all struct definitions, common constants and enums, SIMD aliases, inline functions and macros, and exported functions for each source file. To understand the code base you should look at this file first.
 2. [Code blocks instead of functions](src/edge264_slice.c) - The main decoding loop is a forward pipeline designed as a DAG loosely resembling hardware decoders, with nodes being non-inlined functions and edges being tail calls. It helps share code branches wherever possible, thus reduces code size to help fit in L1 cache.
@@ -312,38 +312,20 @@ I started edge264 to experiment on new programming techniques to improve perform
 
 # Contributing
 
-Any help is welcome (bug reporting, bug fixing, new tests), although be aware that since it is a solo project, pull requests are reviewed on a best-effort basis and may take a few weeks!
+Any help or message to tell me in which context you use edge264 is welcome. Nowadays since AI tends to lack hindsight in bug fixes, the best way to report a bug or request a missing feature is to send a test stream. A test stream is either a YAML file to input to `tests/gen_avc.py` (you may use `!template` anchors and aliases to compress them) or a raw `264` file. You may send a PR with the new file(s) in the `tests` directory. They may be stripped to fit under 100ko while keeping the essential failing bit.
 
-Bug fixes should preferably provide test streams that can demonstrate fixing said bugs. These streams may be added to the test suite after stripping image content. Look into the [tests](tests/) directory for examples of custom bitstreams.
+Be aware that since it is a solo project, pull requests are reviewed on a best-effort basis and may take weeks to months! Feel free to use your favorite LLM to fix locally before I can find time to review it.
 
 <details>
 <summary>List of tests that I have added and plan to add to the test suite</summary>
 
 | General tests | Expected | Test files |
 | --- | --- | --- |
-| All supported types of NAL units with/without logging | All OK | supp-nals |
-| All unsupported types of NAL units with/without logging | All unsupp | unsupp-nals |
-| Maximal header log-wise | All OK | max-logs |
-| All conditions for detecting the start of a new frame or view, in any order of views but without interleaving their slices, AUDs, and access units each missing a different view (S5) | 1 error, check output order, consecutive IDR access units missing different views split only by an AUD | frame-detection |
-| nal_ref_idc=0 on NAL types 5, 6, 7, 8, 9, 10, 11, 12 and 15 | All OK | nal-ref-idc-0 |
-| All inference cases of scaling lists at SPS and PPS levels (Table 7-2) | All OK, check output samples | scaling-lists |
-| Surrounding the CPB/frame buffers with protected memory | All OK | page-boundaries |
 | SEI/slice referencing an uninitialized SPS/PPS | 1 OK, 4 errors | missing-ps |
 | Two non-ref frames with decreasing POC | All OK, any order | non-ref-dec-poc |
 | Horizontal/vertical cropping leaving zero space | All OK, 1x1 frames | zero-cropping |
-| P/B slice with nal_unit_type=5 or max_num_ref_frames=0 | All OK, decoded as I slices (7.4.3) | no-refs-P-B-slice |
-| A B slice without references after an I slice of the same frame | 1 error (the B slice is skipped), its macroblock concealed gray whatever the initial buffer contents | self-referencing-slice |
-| A base-view P slice with modification_of_pic_nums_idc 5 (MVC only) after an I slice of the same frame | All OK, the idc clamped to 0, predicting from the previous frame rather than itself | reflist-view-idc-base |
-| A base-view P slice moving a long-term reference while there is none, after an I slice of the same frame | All OK, falling back to the previous frame rather than itself | reflist-missing-lref |
-| long_term_frame_idx=5 with max_num_ref_frames=0, then an SPS with 2 refs unmarking long_term_pic_num 0 | All OK, the index clamped to 0, check output samples | mmco-zero-max-refs |
 | IDR slice with frame_num>0 | All OK, clamped to 0 | pos-frame-num-idr |
 | A ref that must bump out higher POCs to enter DPB (C.4.5.2) | All OK, the late ref is dropped rather than output out of order | poc-out-of-order |
-| MMCO5 in both views of an MVC stream, keeping views paired | All OK, 3 frame pairs | mvc-mmco5-pairing |
-| Bumping process coverage | All OK, check output order | bumping |
-| Bumping process coverage for MVC | All OK, check output order and pairing | bumping-mvc |
-| Streams violating level limits (picture size, max_num_ref_frames, DPB size, reordering) | 1 unsupp, 2 errors, check output order | level-violations |
-| A fuzzed stream with delta_pic_order_cnt_bottom near -2**31, a frame format change and self-referencing B frames, from edge264-mvc | 5 unsupp, 43 errors, no signed overflow nor read of uninitialized macroblocks | poc-overflow |
-| A P slice with abs_diff_pic_num_minus1 = 2**31-1, from edge264-mvc | All OK, the value clamped to 0, no signed overflow | reflist-num-overflow |
 | Two ref frames with the same frame_num but differing POC, then a third frame referencing both |  |  |
 | Gap in frame_num while gaps_in_frame_num_value_allowed_flag=0 |  |  |
 | Stream starting with non-IDR I frame |  |  |
@@ -389,9 +371,6 @@ Bug fixes should preferably provide test streams that can demonstrate fixing sai
 | A frame allocator putting pic/mb allocs at start/end of a page boundary |  |  |
 | Two escape sequences in a single refill (ex. from a Picture timing SEI message) |  |  |
 | All supported NAL types with wrong omission or insertion of trailing bit |  |  |
-| An SEI message with payloadType 206, past the parsed types (logs variant) | All OK, no out-of-bounds read | sei-payloadtype-oob |
-| A pic_timing SEI with a payload byte its parser does not read (logs variant) | All OK | sei-short-payload |
-| Damaged NALs leaving the bit reader hundreds of MB past their end | 1 error, no overflow when counting the bits left | reader-overrun |
 
 | Parameter sets tests | Expected | Test files |
 | --- | --- | --- |
@@ -432,8 +411,6 @@ Bug fixes should preferably provide test streams that can demonstrate fixing sai
 | --- | --- | --- |
 | All wrong combinations of non_idr_flag with nal_unit_type=1/5 and nal_ref_idc=0/1 |  |  |
 | nal_unit_type=14 then filler unit then nal_unit_type=1/5 |  |  |
-| An nal_unit_type=5 view paired with a non_idr_flag=0 P view, or a non_idr_flag=1 view | All OK, an IDR in either view starts a new GOP for both views, which keep pairing (E5) | bumping-mvc |
-| Missing a base or non-base view | All OK, the other view is output alone (E1, E2), in POC order even when the views bump at different times (E8), and an IDR access unit missing either view keeps the next ones paired (E9a, E9b) | bumping-mvc |
 | Receiving an SSPS yet only base views then |  |  |
 | 16 ref base views while non base are non-refs |  |  |
 | An SSPS with different pic_width_in_mbs/pic_height_in_mbs/chroma_format_idc than its SPS |  |  |
@@ -445,19 +422,6 @@ Bug fixes should preferably provide test streams that can demonstrate fixing sai
 | SSPS with additional_extension2_flag=1 and more trailing data |  |  |
 | Gap in frame_num of 16 frames on both views |  |  |
 | Specifying extra_frames=1 |  |  |
-| Receiving a non-base view before its base | All OK, views paired (E3) | bumping-mvc |
-| A stream sending non-base views after a few frames have been output | All OK, views paired once both are present (X5) | bumping-mvc |
-| Two views with differing mmco5 | All OK, mmco5 applies to both views, which keep pairing (E6) | bumping-mvc |
-| mmco5 in the base view with a non-reference non-base view, then an access unit missing the non-base view | All OK, check output samples | mvc-mmco5-absent-view |
-| An SSPS and non-base P slices without any SPS or base view | 18 errors (P slices without references are skipped), 1 frame of a gray base view and a gray non-base view | mvc-baseless-dependent |
-| 400 SSPS cut short by 3 bytes | 400 errors, without looping on the counts of the MVC extension | subset-sps-truncated |
-| An SSPS with 150 operation points whose header log exceeds the log buffer (logs variant), from edge264-mvc | 1 unsupp, no write past the log buffer | long-subset-sps |
-| A base view bumping 16 references at once while the non-base view keeps 16 frames unbumped | All OK, 40 pairs in POC order without livelock | mvc-unpaired-livelock |
-| Both views with 16 references and a reordering depth of 16 | All OK, 54 pairs in POC order | two-view-storage |
-| A GOP16 hierarchical-B pyramid signalling 16 references per view, from edge264-mvc (JMVC) | All OK, 32 pairs, references capped at 8 per view | mvc-gop16-dpb-cabac, mvc-gop16-dpb-cavlc |
-| Non-base B slices in spatial direct mode with the inter-view reference in RefPicList1[0], from edge264-mvc (JMVC) | All OK, 9 pairs matching JMVC, colZeroFlag staying 0 (G.8.4) | interview-colocated |
-| A non-base B slice with a single temporal reference, from edge264-mvc | All OK, 2 pairs, RefPicList1[0] staying temporal since the inter-view reference is appended after the RefPicList1 swap (G.8.2) | mvc-interview-reflist |
-| Short IDR sequences with a 4-bit POC, two consecutive IDR access units having identical headers, from edge264-mvc (3D Blu-ray menu replica) | All OK, 320 pairs, the return to the base view starting the second IDR access unit (G.7.4.1.2.4) | mvc-same-poc-pairing |
 
 | Error recovery tests | Expected | Test files |
 | --- | --- | --- |

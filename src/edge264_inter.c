@@ -1,6 +1,5 @@
 #include "edge264_internal.h"
 
-#define pack_w(w0, w1) ((w1) << 8 | (w0) & 255)
 static always_inline i16x8 sixtapHV(i16x8 a, i16x8 b, i16x8 c, i16x8 d, i16x8 e, i16x8 f) {
 	i16x8 af = a + f;
 	i16x8 be = b + e;
@@ -14,25 +13,15 @@ static always_inline i16x8 sixtapHV(i16x8 a, i16x8 b, i16x8 c, i16x8 d, i16x8 e,
 	static const i8x16 mul51 = {-5, 1, -5, 1, -5, 1, -5, 1, -5, 1, -5, 1, -5, 1, -5, 1};
 	#define shrrpus16(a, b, i) packus16(((i16x8)(a) + (1 << (i - 1))) >> i, ((i16x8)(b) + (1 << (i - 1))) >> i)
 	#define zipmd64(a, b) (i32x4)_mm_shuffle_ps((__m128)(a), (__m128)(b), _MM_SHUFFLE(2, 1, 2, 1))
-	static always_inline u8x16 maddshrL(u8x16 q, u8x16 p, i8x16 w, i8x16 _, i16x8 o, i64x2 wd) {
-		i16x8 x0 = _mm_sra_epi16(adds16(maddubs(ziplo8(q, p), w), o), wd);
-		i16x8 x1 = _mm_sra_epi16(adds16(maddubs(ziphi8(q, p), w), o), wd);
-		return packus16(x0, x1);
+	// w: int8 weights (128 as 127), c: 1 where a weight is 128
+	static always_inline u8x16 maddshr8(u8x16 q, u8x16 p, i8x16 w, i8x16 c, i16x8 r, i16x8 o, i64x2 wd) {
+		i8x16 lo = ziplo8(q, p);
+		i8x16 hi = ziphi8(q, p);
+		i16x8 x0 = maddubs(lo, w) + maddubs(lo, c) - r;
+		i16x8 x1 = maddubs(hi, w) + maddubs(hi, c) - r;
+		return packus16(adds16(_mm_sra_epi16(x0, wd), o), adds16(_mm_sra_epi16(x1, wd), o));
 	}
-	static always_inline u8x16 maddshrC16(u8x16 q, u8x16 p, i8x16 wCb, i8x16 wCr, i8x16 _, i8x16 __, i16x8 oCb, i16x8 oCr, i64x2 wd) {
-		i16x8 x0 = _mm_sra_epi16(adds16(maddubs(ziplo8(q, p), wCb), oCb), wd);
-		i16x8 x1 = _mm_sra_epi16(adds16(maddubs(ziphi8(q, p), wCr), oCr), wd);
-		return packus16(x0, x1);
-	}
-	static always_inline u8x16 maddshrC8(u8x16 q, u8x16 p, i8x16 w, i8x16 _, i16x8 o, i64x2 wd) {
-		i16x8 x0 = _mm_sra_epi16(adds16(maddubs(ziplo8(q, p), w), o), wd);
-		i16x8 x1 = _mm_sra_epi16(adds16(maddubs(ziphi8(q, p), w), o), wd);
-		return packus16(x0, x1);
-	}
-	static always_inline i8x16 maddshrC4(u8x16 q, u8x16 p, i8x16 w, i8x16 _, i16x8 o, i64x2 wd) {
-		i16x8 a = _mm_sra_epi16(adds16(maddubs(ziplo8(q, p), w), o), wd);
-		return packus16(a, a);
-	}
+	#define offset_plus1(shift) ((shift) > 0)
 	static always_inline u16x8 maddABCD(u8x16 ab, u8x16 cd, i8x16 shuf, u8x16 AB, u8x16 CD) {
 		return maddubs(shuffle(ab, shuf), AB) + maddubs(shuffle(cd, shuf), CD);
 	}
@@ -103,33 +92,14 @@ static always_inline i16x8 sixtapHV(i16x8 a, i16x8 b, i16x8 c, i16x8 d, i16x8 e,
 			return mlalane16(mlalane16(vpaddlq_u8(af), vpaddlq_u8(cd), mul205, 0), vpaddlq_u8(be), mul205, 1);
 		}
 	#endif
-	static always_inline u8x16 maddshrL(u8x16 q, u8x16 p, i16x8 w, i16x8 _, i16x8 o, i16x8 wd) {
+	static always_inline u8x16 maddshr8(u8x16 q, u8x16 p, i16x8 w, i16x8 _, i16x8 __, i16x8 o, i16x8 wd) {
 		i16x8 a = mullane16(cvtlo8u16(q), w, 0);
 		i16x8 b = mullane16(cvthi8u16(q), w, 0);
-		// accumulating before offset cannot overflow (see formula 8-298 in spec)
-		i16x8 c = vqaddq_s16(mlalane16(a, cvtlo8u16(p), w, 1), o);
-		i16x8 d = vqaddq_s16(mlalane16(b, cvthi8u16(p), w, 1), o);
-		return packus16(vshlq_s16(c, wd), vshlq_s16(d, wd));
-	}
-	static always_inline i8x16 maddshrC16(u8x16 q, u8x16 p, i16x8 w, i16x8 _, i16x8 __, i16x8 ___, i16x8 oCb, i16x8 oCr, i16x8 wd) {
-		i16x8 a = mullane16(cvtlo8u16(q), w, 0);
-		i16x8 b = mullane16(cvthi8u16(q), w, 2);
-		i16x8 c = vqaddq_s16(mlalane16(a, cvtlo8u16(p), w, 1), oCb);
-		i16x8 d = vqaddq_s16(mlalane16(b, cvthi8u16(p), w, 3), oCr);
-		return packus16(vshlq_s16(c, wd), vshlq_s16(d, wd));
-	}
-	static always_inline i8x16 maddshrC8(u8x16 q, u8x16 p, i16x8 wq, i16x8 wp, i16x8 o, i16x8 wd) {
-		i16x8 a = vmulq_s16(cvtlo8u16(q), wq);
-		i16x8 b = vmulq_s16(cvthi8u16(q), wq);
-		i16x8 c = vshlq_s16(vqaddq_s16(vmlaq_s16(a, cvtlo8u16(p), wp), o), wd);
-		i16x8 d = vshlq_s16(vqaddq_s16(vmlaq_s16(b, cvthi8u16(p), wp), o), wd);
+		i16x8 c = vqaddq_s16(vrshlq_s16(mlalane16(a, cvtlo8u16(p), w, 1), wd), o);
+		i16x8 d = vqaddq_s16(vrshlq_s16(mlalane16(b, cvthi8u16(p), w, 1), wd), o);
 		return packus16(c, d);
 	}
-	static always_inline i8x16 maddshrC4(u8x16 q, u8x16 p, i16x8 wq, i16x8 wp, i16x8 o, i16x8 wd) {
-		i16x8 a = vmulq_s16(cvtlo8u16(q), wq);
-		i16x8 b = vshlq_s16(vqaddq_s16(vmlaq_s16(a, cvtlo8u16(p), wp), o), wd);
-		return vcombine_u8(vqmovun_s16(b), (i8x8){});
-	}
+	#define offset_plus1(shift) 0
 	static always_inline u16x8 maddABCD(u8x16 ab, u8x16 cd, i8x16 shuf, u8x16 AB, u8x16 CD) {
 		i8x16 x0 = shuffle(ab, shuf);
 		i8x16 x1 = shuffle(cd, shuf);
@@ -163,25 +133,13 @@ static always_inline i16x8 sixtapHV(i16x8 a, i16x8 b, i16x8 c, i16x8 d, i16x8 e,
 #elif SIMD == WASM
 	#define shrrpus16(a, b, i) packus16(((i16x8)(a) + (1 << (i - 1))) >> i, ((i16x8)(b) + (1 << (i - 1))) >> i)
 	#define zipmd64(a, b) (i32x4)wasm_i32x4_shuffle(a, b, 1, 2, 5, 6)
-	static always_inline u8x16 maddshrL(u8x16 q, u8x16 p, i16x8 w0, i16x8 w1, i16x8 o, int wd) {
-		i16x8 a = wasm_i16x8_add_sat(cvtlo8u16(q) * w0 + cvtlo8u16(p) * w1, o);
-		i16x8 b = wasm_i16x8_add_sat(cvthi8u16(q) * w0 + cvthi8u16(p) * w1, o);
-		return packus16(wasm_i16x8_shr(a, wd), wasm_i16x8_shr(b, wd));
+	// q15mulr(-sum, -2^(15-k)) = (sum + 2^(k-1)) >> k without overflow, also for k = 0
+	static always_inline u8x16 maddshr8(u8x16 q, u8x16 p, i16x8 w0, i16x8 w1, i16x8 m, i16x8 o, i16x8 _) {
+		i16x8 a = wasm_i16x8_q15mulr_sat(cvtlo8u16(q) * w0 + cvtlo8u16(p) * w1, m);
+		i16x8 b = wasm_i16x8_q15mulr_sat(cvthi8u16(q) * w0 + cvthi8u16(p) * w1, m);
+		return packus16(wasm_i16x8_add_sat(a, o), wasm_i16x8_add_sat(b, o));
 	}
-	static always_inline u8x16 maddshrC16(u8x16 q, u8x16 p, i16x8 w0, i16x8 w1, i16x8 w2, i16x8 w3, i16x8 oCb, i16x8 oCr, int wd) {
-		i16x8 a = wasm_i16x8_add_sat(cvtlo8u16(q) * w0 + cvtlo8u16(p) * w1, oCb);
-		i16x8 b = wasm_i16x8_add_sat(cvthi8u16(q) * w2 + cvthi8u16(p) * w3, oCr);
-		return packus16(wasm_i16x8_shr(a, wd), wasm_i16x8_shr(b, wd));
-	}
-	static always_inline i8x16 maddshrC8(u8x16 q, u8x16 p, i16x8 wq, i16x8 wp, i16x8 o, int wd) {
-		i16x8 a = wasm_i16x8_add_sat(cvtlo8u16(q) * wq + cvtlo8u16(p) * wp, o);
-		i16x8 b = wasm_i16x8_add_sat(cvthi8u16(q) * wq + cvthi8u16(p) * wp, o);
-		return packus16(wasm_i16x8_shr(a, wd), wasm_i16x8_shr(b, wd));
-	}
-	static always_inline i8x16 maddshrC4(u8x16 q, u8x16 p, i16x8 wq, i16x8 wp, i16x8 o, int wd) {
-		i16x8 a = wasm_i16x8_shr(wasm_i16x8_add_sat(cvtlo8u16(q) * wq + cvtlo8u16(p) * wp, o), wd);
-		return packus16(a, a);
-	}
+	#define offset_plus1(shift) 0
 	static always_inline u16x8 maddABCD(u8x16 ab, u8x16 cd, i8x16 shuf, u8x16 AB, u8x16 CD) {
 		u8x16 sab = shuffle(ab, shuf);
 		u8x16 scd = shuffle(cd, shuf);
@@ -236,21 +194,12 @@ static always_inline i16x8 sixtapHV(i16x8 a, i16x8 b, i16x8 c, i16x8 d, i16x8 e,
 #elif SIMD == CLANG
 	#define shrrpus16(a, b, i) packus16(((i16x8)(a) + (1 << (i - 1))) >> i, ((i16x8)(b) + (1 << (i - 1))) >> i)
 	#define zipmd64(a, b) __builtin_shufflevector((i32x4)(a), (i32x4)(b), 1, 2, 5, 6)
-	static inline u8x16 maddshrL(u8x16 q, u8x16 p, i16x8 wq, i16x8 wp, i16x8 o, i16x8 wd) {
-		i16x8 a = cvtlo8u16(q) * wq + cvtlo8u16(p) * wp;
-		i16x8 b = cvthi8u16(q) * wq + cvthi8u16(p) * wp;
-		return packus16(adds16(a, o) >> wd, adds16(b, o) >> wd);
+	static inline u8x16 maddshr8(u8x16 q, u8x16 p, i16x8 wq, i16x8 wp, i16x8 r, i16x8 o, i16x8 wd) {
+		i16x8 a = (cvtlo8u16(q) * wq + cvtlo8u16(p) * wp - r) >> wd;
+		i16x8 b = (cvthi8u16(q) * wq + cvthi8u16(p) * wp - r) >> wd;
+		return packus16(adds16(a, o), adds16(b, o));
 	}
-	static inline u8x16 maddshrC16(u8x16 q, u8x16 p, i16x8 w0, i16x8 w1, i16x8 w2, i16x8 w3, i16x8 oCb, i16x8 oCr, i16x8 wd) {
-		i16x8 a = cvtlo8u16(q) * w0 + cvtlo8u16(p) * w1;
-		i16x8 b = cvthi8u16(q) * w2 + cvthi8u16(p) * w3;
-		return packus16(adds16(a, oCb) >> wd, adds16(b, oCr) >> wd);
-	}
-	#define maddshrC8 maddshrL
-	static inline i8x16 maddshrC4(u8x16 q, u8x16 p, i16x8 wq, i16x8 wp, i16x8 o, i16x8 wd) {
-		i16x8 a = adds16(cvtlo8u16(q) * wq + cvtlo8u16(p) * wp, o) >> wd;
-		return packus16(a, a);
-	}
+	#define offset_plus1(shift) ((shift) > 0)
 	static inline u16x8 maddABCD(u8x16 ab, u8x16 cd, i8x16 shuf, u8x16 AB, u8x16 CD) {
 		u8x16 sab = shuffle(ab, shuf);
 		u8x16 scd = shuffle(cd, shuf);
@@ -382,7 +331,7 @@ enum {
  * to spill/reload on stack. All functions were designed with 16 available
  * registers in mind, for older chips there will just be more spills.
  * 
- * The following approaches were tried for implementing the filters:
+ * History of experiments and improvements:
  * _ pmadd four rows with [1,-5,20,20,-5,1,0,0,0], [0,1,-5,20,20,-5,1,0,0],
  *   [0,0,1,-5,20,20,-5,1,0] and [0,0,0,1,-5,20,20,-5,1], then phadd and shift
  *   them to get a horizontally-filtered 4x4 matrix. While this is short and
@@ -407,33 +356,16 @@ enum {
  * _ merging the 16 qpel positions into 6 cases and refining the results inside
  *   each case with precomputed select masks, to reduce the binary size from
  *   24k to 10k.
+ * _ writing the 6-tap results directly to memory without weighting, then
+ *   weighting as a second pass, which trades extra writes/loads for precious
+ *   L1i cache usage and register pressure.
  *
  * While it is impossible for functions to return multiple values in multiple
  * registers (stupid ABI), we cannot put redundant loads in functions and have
  * to duplicate a lot of code. The same goes for sixtap functions, which would
  * force all live vector registers on stack if not inlined.
  */
-static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * restrict src2, size_t dstride, uint8_t * restrict dst, i16x8 wod) {
-	#if SIMD == SSE
-		i8x16 w0 = broadcast16(wod, 0);
-		i8x16 w1 = w0;
-		u64x2 wd = (u64x2)wod << 16 >> 48;
-	#elif SIMD == NEON
-		i16x8 w0 = cvtlo8s16(wod);
-		i16x8 w1 = w0;
-		i16x8 wd = -broadcast16(wod, 2);
-	#elif SIMD == WASM
-		i16x8 wod16 = cvtlo8s16(wod);
-		i16x8 w0 = broadcast16(wod16, 0);
-		i16x8 w1 = broadcast16(wod16, 1);
-		int wd = wod[2];
-	#elif SIMD == CLANG
-		i16x8 wod16 = cvtlo8s16(wod);
-		i16x8 w0 = broadcast16(wod16, 0);
-		i16x8 w1 = broadcast16(wod16, 1);
-		i16x8 wd = broadcast16(wod, 2);
-	#endif
-	i16x8 o = broadcast16(wod, 1);
+static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * restrict src2, size_t dstride, uint8_t * restrict dst) {
 	i8x16 m0 = set8(-(0xd888 >> (mode & 15) & 1));
 	i8x16 m1 = set8(-(0xa504 >> (mode & 15) & 1));
 	i8x16 shufx = (i8x16){2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17} - m0;
@@ -447,8 +379,7 @@ static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * r
 	case INTER_4xH_QPEL_00:
 		do {
 			i32x4 p = loadu32x4(SADDR(src2, 0), SADDR(src2, 1), SADDR(src2, 2), SADDR(src2, 3));
-			i32x4 q = loada32x4(DADDR(dst,  0), DADDR(dst,  1), DADDR(dst,  2), DADDR(dst,  3));
-			i32x4 r = maddshrL(q, p, w0, w1, o, wd);
+			i32x4 r = p;
 			*(int32_t *)DADDR(dst,  0) = r[0];
 			*(int32_t *)DADDR(dst,  1) = r[1];
 			*(int32_t *)DADDR(dst,  2) = r[2];
@@ -470,8 +401,7 @@ static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * r
 			i8x16 s0 = shuffle(ziplo64(l2, l3), shufx);
 			i8x16 s1 = shuffle(ziplo64(l4, l5), shufx);
 			i8x16 s = unziplo32(s0, s1);
-			i32x4 q = loada32x4(DADDR(dst,  0), DADDR(dst,  1), DADDR(dst,  2), DADDR(dst,  3));
-			i32x4 r = maddshrL(q, avgu8(ifelse_mask(m1, h01, s), h01), w0, w1, o, wd);
+			i32x4 r = avgu8(ifelse_mask(m1, h01, s), h01);
 			*(int32_t *)DADDR(dst,  0) = r[0];
 			*(int32_t *)DADDR(dst,  1) = r[1];
 			*(int32_t *)DADDR(dst,  2) = r[2];
@@ -496,8 +426,7 @@ static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * r
 			i16x8 v1 = sixtapVhi(m02, m12, m22, m32, m42, m52);
 			i8x16 v01 = shrrpus16(v0, v1, 5);
 			i8x16 s = ifelse_mask(m1, v01, ifelse_mask(m0, m32, m22));
-			i32x4 q = loada32x4(DADDR(dst,  0), DADDR(dst,  1), DADDR(dst,  2), DADDR(dst,  3));
-			i32x4 r = maddshrL(q, avgu8(s, v01), w0, w1, o, wd);
+			i32x4 r = avgu8(s, v01);
 			*(int32_t *)DADDR(dst,  0) = r[0];
 			*(int32_t *)DADDR(dst,  1) = r[1];
 			*(int32_t *)DADDR(dst,  2) = r[2];
@@ -545,8 +474,7 @@ static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * r
 			i16x8 h0 = sixtapH4(ifelse_mask(m1, l3, l2), ifelse_mask(m1, l4, l3));
 			i16x8 h1 = sixtapH4(ifelse_mask(m1, l5, l4), ifelse_mask(m1, l6, l5));
 			i8x16 s = avgu8(v01, shrrpus16(h0, h1, 5));
-			i32x4 q = loada32x4(DADDR(dst,  0), DADDR(dst,  1), DADDR(dst,  2), DADDR(dst,  3));
-			i32x4 r = maddshrL(q, s, w0, w1, o, wd);
+			i32x4 r = s;
 			*(int32_t *)DADDR(dst,  0) = r[0];
 			*(int32_t *)DADDR(dst,  1) = r[1];
 			*(int32_t *)DADDR(dst,  2) = r[2];
@@ -597,8 +525,7 @@ static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * r
 			i16x8 vh1 = sixtapHV(m20, m21, m22, m23, m24, m25);
 			i8x16 vh = shrrpus16(vh0, vh1, 6);
 			i8x16 s = shrrpus16(ifelse_mask(m0, m03, m02), ifelse_mask(m0, m23, m22), 5);
-			i32x4 q = loada32x4(DADDR(dst,  0), DADDR(dst,  1), DADDR(dst,  2), DADDR(dst,  3));
-			i32x4 r = maddshrL(q, avgu8(s, vh), w0, w1, o, wd);
+			i32x4 r = avgu8(s, vh);
 			*(int32_t *)DADDR(dst,  0) = r[0];
 			*(int32_t *)DADDR(dst,  1) = r[1];
 			*(int32_t *)DADDR(dst,  2) = r[2];
@@ -634,8 +561,7 @@ static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * r
 			i16x8 hv1 = sixtapHV(h2, h3, h4, h5, h6, h7);
 			i8x16 hv = shrrpus16(hv0, hv1, 6);
 			i8x16 s = shrrpus16(ifelse_mask(m0, h3, h2), ifelse_mask(m0, h5, h4), 5);
-			i32x4 q = loada32x4(DADDR(dst,  0), DADDR(dst,  1), DADDR(dst,  2), DADDR(dst,  3));
-			i32x4 r = maddshrL(q, avgu8(ifelse_mask(m1, hv, s), hv), w0, w1, o, wd);
+			i32x4 r = avgu8(ifelse_mask(m1, hv, s), hv);
 			*(int32_t *)DADDR(dst,  0) = r[0];
 			*(int32_t *)DADDR(dst,  1) = r[1];
 			*(int32_t *)DADDR(dst,  2) = r[2];
@@ -649,10 +575,8 @@ static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * r
 		do {
 			i8x16 p0 = loadu64x2(SADDR(src2,  0), SADDR(src2,  1));
 			i8x16 p1 = loadu64x2(SADDR(src2,  2), SADDR(src2,  3));
-			i8x16 q0 = loadu64x2(DADDR(dst,  0), DADDR(dst,  1));
-			i8x16 q1 = loadu64x2(DADDR(dst,  2), DADDR(dst,  3));
-			i64x2 r0 = maddshrL(q0, p0, w0, w1, o, wd);
-			i64x2 r1 = maddshrL(q1, p1, w0, w1, o, wd);
+			i64x2 r0 = p0;
+			i64x2 r1 = p1;
 			*(int64_t *)DADDR(dst,  0) = r0[0];
 			*(int64_t *)DADDR(dst,  1) = r0[1];
 			*(int64_t *)DADDR(dst,  2) = r1[0];
@@ -670,8 +594,7 @@ static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * r
 			i8x16 l1 = loadu128(SADDR(src0,  1));
 			i8x16 h01 = shrrpus16(sixtapH8(l0), sixtapH8(l1), 5);
 			i8x16 s = ziplo64(shuffle(l0, shufx), shuffle(l1, shufx));
-			i8x16 q = loada64x2(DADDR(dst,  0), DADDR(dst,  1));
-			i64x2 r = maddshrL(q, avgu8(ifelse_mask(m1, h01, s), h01), w0, w1, o, wd);
+			i64x2 r = avgu8(ifelse_mask(m1, h01, s), h01);
 			*(int64_t *)DADDR(dst,  0) = r[0];
 			*(int64_t *)DADDR(dst,  1) = r[1];
 			src0 = SADDR(src0,  2);
@@ -695,8 +618,7 @@ static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * r
 			i16x8 v1 = sixtapVlo(l1, l2, l3, l4, l5, l6);
 			i8x16 v01 = shrrpus16(v0, v1, 5);
 			i8x16 s = ifelse_mask(m0, ziplo64(l3, l4), ziplo64(l2, l3));
-			i8x16 q = loada64x2(DADDR(dst,  0), DADDR(dst,  1));
-			i64x2 r = maddshrL(q, avgu8(ifelse_mask(m1, v01, s), v01), w0, w1, o, wd);
+			i64x2 r = avgu8(ifelse_mask(m1, v01, s), v01);
 			*(int64_t *)DADDR(dst,  0) = r[0];
 			*(int64_t *)DADDR(dst,  1) = r[1];
 			l0 = l2, l1 = l3, l2 = l4, l3 = l5, l4 = l6;
@@ -728,8 +650,7 @@ static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * r
 			i16x8 h0 = sixtapH8(ifelse_mask(m1, l3, l2));
 			i16x8 h1 = sixtapH8(ifelse_mask(m1, l4, l3));
 			i8x16 s = avgu8(v01, shrrpus16(h0, h1, 5));
-			i8x16 q = loada64x2(DADDR(dst,  0), DADDR(dst,  1));
-			i64x2 r = maddshrL(q, s, w0, w1, o, wd);
+			i64x2 r = s;
 			*(int64_t *)DADDR(dst,  0) = r[0];
 			*(int64_t *)DADDR(dst,  1) = r[1];
 			l02 = l22, l12 = l32, l2 = l4, l3 = l5;
@@ -767,8 +688,7 @@ static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * r
 			i16x8 vh1 = sixtapHV(x10, x11, x12, x13, x14, x15);
 			i8x16 vh = shrrpus16(vh0, vh1, 6);
 			i8x16 s = shrrpus16(ifelse_mask(m0, x03, x02), ifelse_mask(m0, x13, x12), 5);
-			i8x16 q = loada64x2(DADDR(dst,  0), DADDR(dst,  1));
-			i64x2 r = maddshrL(q, avgu8(vh, s), w0, w1, o, wd);
+			i64x2 r = avgu8(vh, s);
 			*(int64_t *)DADDR(dst,  0) = r[0];
 			*(int64_t *)DADDR(dst,  1) = r[1];
 			l0 = l2, l1 = l3, l2 = l4, l3 = l5, l4 = l6;
@@ -792,8 +712,7 @@ static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * r
 			i16x8 hv1 = sixtapHV(v1, v2, v3, v4, v5, v6);
 			i8x16 hv = shrrpus16(hv0, hv1, 6);
 			i8x16 s = shrrpus16(ifelse_mask(m0, v3, v2), ifelse_mask(m0, v4, v3), 5);
-			i8x16 q = loada64x2(DADDR(dst,  0), DADDR(dst,  1));
-			i64x2 r = maddshrL(q, avgu8(ifelse_mask(m1, hv, s), hv), w0, w1, o, wd);
+			i64x2 r = avgu8(ifelse_mask(m1, hv, s), hv);
 			*(int64_t *)DADDR(dst,  0) = r[0];
 			*(int64_t *)DADDR(dst,  1) = r[1];
 			v0 = v2, v1 = v3, v2 = v4, v3 = v5, v4 = v6;
@@ -803,10 +722,10 @@ static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * r
 	
 	case INTER_16xH_QPEL_00:
 		do {
-			*(i8x16 *)DADDR(dst,  0) = maddshrL(*(i8x16 *)DADDR(dst,  0), loadu128(SADDR(src2,  0)), w0, w1, o, wd);
-			*(i8x16 *)DADDR(dst,  1) = maddshrL(*(i8x16 *)DADDR(dst,  1), loadu128(SADDR(src2,  1)), w0, w1, o, wd);
-			*(i8x16 *)DADDR(dst,  2) = maddshrL(*(i8x16 *)DADDR(dst,  2), loadu128(SADDR(src2,  2)), w0, w1, o, wd);
-			*(i8x16 *)DADDR(dst,  3) = maddshrL(*(i8x16 *)DADDR(dst,  3), loadu128(SADDR(src2,  3)), w0, w1, o, wd);
+			*(i8x16 *)DADDR(dst,  0) = loadu128(SADDR(src2,  0));
+			*(i8x16 *)DADDR(dst,  1) = loadu128(SADDR(src2,  1));
+			*(i8x16 *)DADDR(dst,  2) = loadu128(SADDR(src2,  2));
+			*(i8x16 *)DADDR(dst,  3) = loadu128(SADDR(src2,  3));
 			src2 = SADDR(src2, 4);
 			dst = DADDR(dst,  4);
 		} while (h -= 4);
@@ -821,7 +740,7 @@ static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * r
 			SIXTAPH16(h0, h8, l0, lG);
 			i8x16 h01 = shrrpus16(h0, h8, 5);
 			i8x16 s = ifelse_mask(m1, h01, shuffle2(l0, lG, shufx));
-			*(i8x16 *)dst = maddshrL(*(i8x16 *)dst, avgu8(s, h01), w0, w1, o, wd);
+			*(i8x16 *)dst = avgu8(s, h01);
 			src0 = SADDR(src0,  1);
 			dst = DADDR(dst,  1);
 		} while (h -= 1);
@@ -842,7 +761,7 @@ static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * r
 			i16x8 v8 = sixtapVhi(l0, l1, l2, l3, l4, l5);
 			i8x16 v01 = shrrpus16(v0, v8, 5);
 			i8x16 s = ifelse_mask(m1, v01, ifelse_mask(m0, l3, l2));
-			*(i8x16 *)dst = maddshrL(*(i8x16 *)dst, avgu8(s, v01), w0, w1, o, wd);
+			*(i8x16 *)dst = avgu8(s, v01);
 			l0 = l1, l1 = l2, l2 = l3, l3 = l4, l4 = l5;
 			dst = DADDR(dst,  1);
 		} while (h -= 1);
@@ -877,7 +796,7 @@ static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * r
 			i8x16 s1 = ifelse_mask(m1, l3G, l2G);
 			SIXTAPH16(h0, h1, s0, s1);
 			i8x16 h01 = shrrpus16(h0, h1, 5);
-			*(i8x16 *)dst = maddshrL(*(i8x16 *)dst, avgu8(v01, h01), w0, w1, o, wd);
+			*(i8x16 *)dst = avgu8(v01, h01);
 			l02 = l12, l12 = l22;
 			l20 = l30, l2G = l3G, l30 = l40, l3G = l4G, l40 = l50, l4G = l5G;
 			dst = DADDR(dst,  1);
@@ -919,7 +838,7 @@ static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * r
 			i16x8 vh1 = sixtapHV(v8, v9, vA, vB, vC, vD);
 			i8x16 vh = shrrpus16(vh0, vh1, 6);
 			i8x16 s = shrrpus16(ifelse_mask(m0, v3, v2), ifelse_mask(m0, vB, vA), 5);
-			*(i8x16 *)dst = maddshrL(*(i8x16 *)dst, avgu8(s, vh), w0, w1, o, wd);
+			*(i8x16 *)dst = avgu8(s, vh);
 			l00 = l10, l10 = l20, l20 = l30, l30 = l40, l40 = l50;
 			l0G = l1G, l1G = l2G, l2G = l3G, l3G = l4G, l4G = l5G;
 			dst = DADDR(dst,  1);
@@ -955,7 +874,7 @@ static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * r
 			i16x8 hv1 = sixtapHV(h01, h11, h21, h31, h41, h51);
 			i8x16 hv = shrrpus16(hv0, hv1, 6);
 			i8x16 s = shrrpus16(ifelse_mask(m0, h30, h20), ifelse_mask(m0, h31, h21), 5);
-			*(i8x16 *)dst = maddshrL(*(i8x16 *)dst, avgu8(ifelse_mask(m1, hv, s), hv), w0, w1, o, wd);
+			*(i8x16 *)dst = avgu8(ifelse_mask(m1, hv, s), hv);
 			h00 = h10, h01 = h11;
 			h10 = h20, h11 = h21;
 			h20 = h30, h21 = h31;
@@ -974,43 +893,23 @@ static void decode_inter_luma(int mode, int h, size_t sstride, const uint8_t * r
  * 
  * dstride and sstride are half the strides of src and dst chroma planes.
  */
-static void decode_inter_chroma(int w, int h, size_t sstride, const uint8_t *src, size_t dstride, uint8_t *dst, i8x16 ABCD, i16x8 wod) {
+static void decode_inter_chroma(int w, int h, size_t sstride, const uint8_t *src, size_t dstride, uint8_t *dst, i8x16 ABCD) {
 	#if SIMD == SSE
 		i8x16 AB = broadcast16(ABCD, 0);
 		i8x16 CD = broadcast16(ABCD, 1);
-		u64x2 wd = (u64x2)wod >> 48;
 	#elif SIMD == NEON || SIMD == WASM || SIMD == CLANG
 		i8x16 AB = shrd128(broadcast8(ABCD, 0), broadcast8(ABCD, 1), 8);
 		i8x16 CD = shrd128(broadcast8(ABCD, 2), broadcast8(ABCD, 3), 8);
-		i16x8 wo16 = cvthi8s16(wod);
-		#if SIMD == NEON
-			i16x8 wd = -broadcast16(wod, 3);
-		#elif SIMD == WASM
-			int wd = wod[3];
-		#elif SIMD == CLANG
-			i16x8 wd = broadcast16(wod, 3);
-		#endif
 	#endif
-	i8x16 wo8 = ziphi16(wod, wod);
 	DECL_SSTRIDE(sstride);
 	DECL_DSTRIDE(dstride);
 	
 	if (w == 16) {
 		#if SIMD == SSE
 			i8x16 shuf = {0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8};
-			i8x16 w0 = broadcast32(wo8, 0), w1 = broadcast32(wo8, 1), w2 = w0, w3 = w0;
-		#elif SIMD == NEON
+		#else
 			i8x16 shuf = {0, 1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5, 6, 7, 8};
-			i16x8 w0 = wo16, w1 = wo16, w2 = wo16, w3 = wo16;
-		#elif SIMD == WASM || SIMD == CLANG
-			i8x16 shuf = {0, 1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5, 6, 7, 8};
-			i16x8 w0 = broadcast16(wo16, 0);
-			i16x8 w1 = broadcast16(wo16, 1);
-			i16x8 w2 = broadcast16(wo16, 2);
-			i16x8 w3 = broadcast16(wo16, 3);
 		#endif
-		i16x8 oCb = broadcast32(wo8, 2);
-		i16x8 oCr = broadcast32(wo8, 3);
 		i8x16 l0 = loadu128(SADDR(src,  0));
 		i8x16 l1 = loadu128(SADDR(src,  1));
 		do {
@@ -1019,9 +918,7 @@ static void decode_inter_chroma(int w, int h, size_t sstride, const uint8_t *src
 			i8x16 l3 = loadu128(SADDR(src,  1));
 			i16x8 x0 = maddABCD(l0, l2, shuf, AB, CD);
 			i16x8 x1 = maddABCD(l1, l3, shuf, AB, CD);
-			i8x16 p = shrrpu16(x0, x1, 6);
-			i8x16 q = loada64x2(DADDR(dst,  0), DADDR(dst,  1));
-			i64x2 v = maddshrC16(q, p, w0, w1, w2, w3, oCb, oCr, wd);
+			i64x2 v = shrrpu16(x0, x1, 6);
 			*(int64_t *)DADDR(dst,  0) = v[0];
 			*(int64_t *)DADDR(dst,  1) = v[1];
 			dst = DADDR(dst,  2);
@@ -1031,15 +928,9 @@ static void decode_inter_chroma(int w, int h, size_t sstride, const uint8_t *src
 	} else if (w == 8) {
 		#if SIMD == SSE
 			i8x16 shuf = {0, 1, 1, 2, 2, 3, 3, 4, 8, 9, 9, 10, 10, 11, 11, 12};
-			i8x16 w0 = ziplo32(wo8, wo8);
-			i8x16 w1 = w0;
-		#elif SIMD == NEON || SIMD == WASM || SIMD == CLANG
+		#else
 			i8x16 shuf = {0, 1, 2, 3, 8, 9, 10, 11, 1, 2, 3, 4, 9, 10, 11, 12};
-			i16x8 v0 = ziplo16(wo16, wo16);
-			i16x8 w0 = trnlo32(v0, v0);
-			i16x8 w1 = trnhi32(v0, v0);
 		#endif
-		i16x8 o = ziphi32(wo8, wo8);
 		i8x16 l0 = loadu64x2(SADDR(src,  0), SADDR(src,  1));
 		src = SADDR(src,  2);
 		do {
@@ -1047,9 +938,7 @@ static void decode_inter_chroma(int w, int h, size_t sstride, const uint8_t *src
 			i8x16 l2 = loadu64x2(SADDR(src,  2), SADDR(src,  3));
 			i16x8 x0 = maddABCD(l0, l1, shuf, AB, CD);
 			i16x8 x1 = maddABCD(l1, l2, shuf, AB, CD);
-			i8x16 p = shrrpu16(x0, x1, 6);
-			i8x16 q = loada32x4(DADDR(dst,  0), DADDR(dst,  1), DADDR(dst,  2), DADDR(dst,  3));
-			i32x4 v = maddshrC8(q, p, w0, w1, o, wd);
+			i32x4 v = shrrpu16(x0, x1, 6);
 			*(int32_t *)DADDR(dst,  0) = v[0];
 			*(int32_t *)DADDR(dst,  1) = v[1];
 			*(int32_t *)DADDR(dst,  2) = v[2];
@@ -1062,23 +951,15 @@ static void decode_inter_chroma(int w, int h, size_t sstride, const uint8_t *src
 	} else {
 		#if SIMD == SSE
 			i8x16 shuf = {0, 1, 1, 2, 4, 5, 5, 6, 8, 9, 9, 10, 12, 13, 13, 14};
-			i8x16 w0 = broadcast64(wo8, 0);
-			i8x16 w1 = w0;
-		#elif SIMD == NEON || SIMD == WASM || SIMD == CLANG
+		#else
 			i8x16 shuf = {0, 1, 4, 5, 8, 9, 12, 13, 1, 2, 5, 6, 9, 10, 13, 14};
-			i16x8 v0 = ziplo16(wo16, wo16);
-			i16x8 w0 = unziplo32(v0, v0);
-			i16x8 w1 = unziphi32(v0, v0);
 		#endif
-		i16x8 o = ziphi64(wo8, wo8);
 		i32x4 l0 = ziplo32(loadu32(SADDR(src,  0)), loadu32(SADDR(src,  1)));
 		src = SADDR(src,  2);
 		do {
 			i8x16 l1 = loadu32x4(SADDR(src,  0), SADDR(src,  1), SADDR(src,  2), SADDR(src,  3));
 			i16x8 x0 = maddABCD(ziplo64(l0, l1), l1, shuf, AB, CD);
-			i8x16 p = shrrpu16(x0, (i16x8){}, 6);
-			i16x8 q = {*(int16_t *)DADDR(dst,  0), *(int16_t *)DADDR(dst,  1), *(int16_t *)DADDR(dst,  2), *(int16_t *)DADDR(dst,  3)};
-			i16x8 v = maddshrC4(q, p, w0, w1, o, wd);
+			i16x8 v = shrrpu16(x0, (i16x8){}, 6);
 			*(int16_t *)DADDR(dst,  0) = v[0];
 			*(int16_t *)DADDR(dst,  1) = v[1];
 			*(int16_t *)DADDR(dst,  2) = v[2];
@@ -1093,9 +974,82 @@ static void decode_inter_chroma(int w, int h, size_t sstride, const uint8_t *src
 
 
 /**
+ * Weighted sample prediction (8.4.2.3) of a wxh block of one plane, in place
+ * in dst with the second prediction in src (or dst itself for a single one),
+ * blend holding {w0, w1, offset, shift} in 16-bit fields. w is 2..16, h even.
+ * A fast-path for avg brings very little speedup thus not worth the extra code.
+ */
+static void weight_inter(int w, int h, size_t sstride, const uint8_t *src, size_t dstride, uint8_t *dst, int64_t blend) {
+	i16x8 b = (i64x2){blend};
+	int shift = blend >> 48;
+	#if SIMD == SSE
+		i8x16 w0 = broadcast16(packs16(b, b), 0);
+		i8x16 w1 = broadcast16(packus16(b >> 7, b), 0);
+		i16x8 r = set16(1 << shift >> 1);
+		u64x2 wd = {shift};
+	#elif SIMD == NEON
+		i16x8 w0 = b, w1 = b, r = {};
+		i16x8 wd = set16(-shift);
+	#elif SIMD == WASM
+		i16x8 w0 = -broadcast16(b, 0);
+		i16x8 w1 = -broadcast16(b, 1);
+		i16x8 r = set16(-(1 << (15 - shift)));
+		i16x8 wd = {};
+	#elif SIMD == CLANG
+		i16x8 w0 = broadcast16(b, 0);
+		i16x8 w1 = broadcast16(b, 1);
+		i16x8 r = set16(1 << shift >> 1);
+		i16x8 wd = set16(shift);
+	#endif
+	i16x8 o = broadcast16(b, 2);
+	DECL_SSTRIDE(sstride);
+	DECL_DSTRIDE(dstride);
+	if (w == 16) {
+		do {
+			*(i8x16 *)DADDR(dst,  0) = maddshr8(*(i8x16 *)DADDR(dst,  0), *(i8x16 *)SADDR(src,  0), w0, w1, r, o, wd);
+			*(i8x16 *)DADDR(dst,  1) = maddshr8(*(i8x16 *)DADDR(dst,  1), *(i8x16 *)SADDR(src,  1), w0, w1, r, o, wd);
+			src = SADDR(src,  2);
+			dst = DADDR(dst,  2);
+		} while (h -= 2);
+	} else if (w == 8) {
+		do {
+			i64x2 v = maddshr8(loada64x2(DADDR(dst,  0), DADDR(dst,  1)), loada64x2(SADDR(src,  0), SADDR(src,  1)), w0, w1, r, o, wd);
+			*(int64_t *)DADDR(dst,  0) = v[0];
+			*(int64_t *)DADDR(dst,  1) = v[1];
+			src = SADDR(src,  2);
+			dst = DADDR(dst,  2);
+		} while (h -= 2);
+	} else if (w == 4) {
+		do {
+			i32x4 q = {*(int32_t *)DADDR(dst,  0), *(int32_t *)DADDR(dst,  1)};
+			i32x4 v = maddshr8(q, (i32x4){*(int32_t *)SADDR(src,  0), *(int32_t *)SADDR(src,  1)}, w0, w1, r, o, wd);
+			*(int32_t *)DADDR(dst,  0) = v[0];
+			*(int32_t *)DADDR(dst,  1) = v[1];
+			src = SADDR(src,  2);
+			dst = DADDR(dst,  2);
+		} while (h -= 2);
+	} else {
+		do {
+			i16x8 q = {*(int16_t *)DADDR(dst,  0), *(int16_t *)DADDR(dst,  1)};
+			i16x8 v = maddshr8(q, (i16x8){*(int16_t *)SADDR(src,  0), *(int16_t *)SADDR(src,  1)}, w0, w1, r, o, wd);
+			*(int16_t *)DADDR(dst,  0) = v[0];
+			*(int16_t *)DADDR(dst,  1) = v[1];
+			src = SADDR(src,  2);
+			dst = DADDR(dst,  2);
+		} while (h -= 2);
+	}
+}
+
+
+
+/**
  * Decode a single Inter block, fetching refIdx and mv at the given index in
  * memory, then computing the samples for the three color planes.
  * 
+ * Predictions are written unweighted into the frame, except the second of a
+ * pair which goes to edge_buf, then weighted into the frame as
+ * ((sum + round) >> shift) + offset, or ((sum - round) >> shift) + offset + 1
+ * without a rounding instruction (offset_plus1), which cannot overflow (8-298).
  * There are 5 weighting schemes, which we select according to this table:
  *            +------------+--------------+------------+--------------+
  *            | ref0 alone | ref0 of pair | ref1 alone | ref1 of pair |
@@ -1137,63 +1091,43 @@ static void noinline decode_inter(Edge264Context *ctx, int i, int w, int h) {
 		__builtin_prefetch(pref_Y + 23, 0, 1);
 	}
 	
-	// prediction coeffs {wY, oY, logWD_Y, logWD_C, wCb, wCr, oCb, oCr}
-	i16x8 wod = {pack_w(0, 1), 0, 0, 0, pack_w(0, 1), pack_w(0, 1), 0, 0}; // no_weight
+	// {w0, w1, offset, shift} for luma, Cb (low half) and Cr (high half)
+	i16x8 luma_blend = {0, 1, 0, 0};
+	i16x8 chroma_blend = {0, 1, 0, 0, 0, 1, 0, 0};
 	int refIdx = mb->refIdx[i8x8];
 	int refIdxX = mb->refIdx[i8x8 ^ 4];
+	int pair2 = ((i8x8 - 4) | refIdxX) >= 0;
 	if (ctx->t.pps.weighted_bipred_idc != 1) {
-		if (((i8x8 - 4) | refIdxX) >= 0) {
+		if (pair2) {
 			if (ctx->t.pps.weighted_bipred_idc == 0) { // default2
-				wod = (i16x8){257, 1, 1, 1, 257, 257, 1, 1};
+				luma_blend = (i16x8){1, 1, offset_plus1(1), 1};
+				chroma_blend = (i16x8){1, 1, offset_plus1(1), 1, 1, 1, offset_plus1(1), 1};
 			} else { // implicit2
 				int w1 = ctx->implicit_weights[refIdxX][refIdx] - 64;
-				int p = pack_w(64 - w1, w1);
-				wod = (u16x8){p, 32, 6, 6, p, p, 32, 32};
-				// w0 or w1 will overflow if w1 is 128 or -64 (WARNING untested in conformance bitstreams)
-				if (__builtin_expect((unsigned)(w1 + 63) >= 191, 0)) {
-					p = pack_w(2 - (w1 >> 5), w1 >> 5);
-					wod = (u16x8){p, 1, 1, 1, p, p, 1, 1};
-				}
+				luma_blend = (i16x8){64 - w1, w1, offset_plus1(6), 6};
+				chroma_blend = (i16x8){64 - w1, w1, offset_plus1(6), 6, 64 - w1, w1, offset_plus1(6), 6};
 			}
 		}
 	} else if (refIdxX < 0) { // explicit1
 		refIdx += (i8x8 & 4) * 8;
-		if (__builtin_expect(ctx->t.explicit_weights[0][refIdx] < 128, 1)) {
-			wod[0] = pack_w(0, ctx->t.explicit_weights[0][refIdx]);
-			wod[1] = (ctx->t.explicit_offsets[0][refIdx] * 2 + 1) << ctx->t.luma_log2_weight_denom >> 1;
-			wod[2] = ctx->t.luma_log2_weight_denom;
-		}
+		int logWD_Y = ctx->t.luma_log2_weight_denom;
+		int logWD_C = ctx->t.chroma_log2_weight_denom;
+		if (__builtin_expect(ctx->t.explicit_weights[0][refIdx] < 128, 1))
+			luma_blend = (i16x8){0, ctx->t.explicit_weights[0][refIdx], ctx->t.explicit_offsets[0][refIdx] + offset_plus1(logWD_Y), logWD_Y};
 		if (__builtin_expect(ctx->t.explicit_weights[1][refIdx] < 128, 1)) {
-			wod[4] = pack_w(0, ctx->t.explicit_weights[1][refIdx]);
-			wod[5] = pack_w(0, ctx->t.explicit_weights[2][refIdx]);
-			wod[6] = (ctx->t.explicit_offsets[1][refIdx] * 2 + 1) << ctx->t.chroma_log2_weight_denom >> 1;
-			wod[7] = (ctx->t.explicit_offsets[2][refIdx] * 2 + 1) << ctx->t.chroma_log2_weight_denom >> 1;
-			wod[3] = ctx->t.chroma_log2_weight_denom;
+			chroma_blend = (i16x8){0, ctx->t.explicit_weights[1][refIdx], ctx->t.explicit_offsets[1][refIdx] + offset_plus1(logWD_C), logWD_C,
+				0, ctx->t.explicit_weights[2][refIdx], ctx->t.explicit_offsets[2][refIdx] + offset_plus1(logWD_C), logWD_C};
 		}
 	} else if (i8x8 >= 4) { // explicit2
 		refIdx += 32;
-		if (__builtin_expect((ctx->t.explicit_weights[0][refIdxX] & ctx->t.explicit_weights[0][refIdx]) != 128, 1)) {
-			wod[0] = pack_w(ctx->t.explicit_weights[0][refIdxX], ctx->t.explicit_weights[0][refIdx]);
-			wod[1] = ((ctx->t.explicit_offsets[0][refIdxX] + ctx->t.explicit_offsets[0][refIdx] + 1) | 1) << ctx->t.luma_log2_weight_denom;
-			wod[2] = ctx->t.luma_log2_weight_denom + 1;
-		} else {
-			wod[0] = pack_w(ctx->t.explicit_weights[0][refIdxX] >> 1, ctx->t.explicit_weights[0][refIdx] >> 1);
-			wod[1] = ((ctx->t.explicit_offsets[0][refIdxX] + ctx->t.explicit_offsets[0][refIdx] + 1) | 1) << ctx->t.luma_log2_weight_denom >> 1;
-			wod[2] = ctx->t.luma_log2_weight_denom;
-		}
-		if (__builtin_expect((ctx->t.explicit_weights[1][refIdxX] & ctx->t.explicit_weights[1][refIdx]) != 128, 1)) {
-			wod[4] = pack_w(ctx->t.explicit_weights[1][refIdxX], ctx->t.explicit_weights[1][refIdx]);
-			wod[5] = pack_w(ctx->t.explicit_weights[2][refIdxX], ctx->t.explicit_weights[2][refIdx]);
-			wod[6] = ((ctx->t.explicit_offsets[1][refIdxX] + ctx->t.explicit_offsets[1][refIdx] + 1) | 1) << ctx->t.chroma_log2_weight_denom;
-			wod[7] = ((ctx->t.explicit_offsets[2][refIdxX] + ctx->t.explicit_offsets[2][refIdx] + 1) | 1) << ctx->t.chroma_log2_weight_denom;
-			wod[3] = ctx->t.chroma_log2_weight_denom + 1;
-		} else {
-			wod[4] = pack_w(ctx->t.explicit_weights[1][refIdxX] >> 1, ctx->t.explicit_weights[1][refIdx] >> 1);
-			wod[5] = pack_w(ctx->t.explicit_weights[2][refIdxX] >> 1, ctx->t.explicit_weights[2][refIdx] >> 1);
-			wod[6] = ((ctx->t.explicit_offsets[1][refIdxX] + ctx->t.explicit_offsets[1][refIdx] + 1) | 1) << ctx->t.chroma_log2_weight_denom >> 1;
-			wod[7] = ((ctx->t.explicit_offsets[2][refIdxX] + ctx->t.explicit_offsets[2][refIdx] + 1) | 1) << ctx->t.chroma_log2_weight_denom >> 1;
-			wod[3] = ctx->t.chroma_log2_weight_denom;
-		}
+		int logWD_Y = ctx->t.luma_log2_weight_denom + 1;
+		int logWD_C = ctx->t.chroma_log2_weight_denom + 1;
+		luma_blend = (i16x8){ctx->t.explicit_weights[0][refIdxX], ctx->t.explicit_weights[0][refIdx],
+			((ctx->t.explicit_offsets[0][refIdxX] + ctx->t.explicit_offsets[0][refIdx] + 1) >> 1) + offset_plus1(logWD_Y), logWD_Y};
+		chroma_blend = (i16x8){ctx->t.explicit_weights[1][refIdxX], ctx->t.explicit_weights[1][refIdx],
+			((ctx->t.explicit_offsets[1][refIdxX] + ctx->t.explicit_offsets[1][refIdx] + 1) >> 1) + offset_plus1(logWD_C), logWD_C,
+			ctx->t.explicit_weights[2][refIdxX], ctx->t.explicit_weights[2][refIdx],
+			((ctx->t.explicit_offsets[2][refIdxX] + ctx->t.explicit_offsets[2][refIdx] + 1) >> 1) + offset_plus1(logWD_C), logWD_C};
 	}
 	
 	// edge propagation is an annoying but beautiful piece of code
@@ -1238,15 +1172,28 @@ static void noinline decode_inter(Edge264Context *ctx, int i, int w, int h) {
 	// chroma prediction comes first since it can be inlined
 	uint8_t *dst_C = ctx->samples_mb[1] + (y444[i4x4] >> 1) * ctx->t.stride[1] + (x444[i4x4] >> 1);
 	size_t dstride_C = ctx->t.stride[1] >> 1;
+	uint8_t *pred_C = pair2 ? ctx->edge_buf + 1280 : dst_C;
+	size_t pstride_C = pair2 ? 8 : dstride_C;
 	int xFrac_C = x & 7;
 	int yFrac_C = y & 7;
 	i32x4 ABCD = {little_endian32(((8 - xFrac_C) | xFrac_C << 8) * ((8 - yFrac_C) | yFrac_C << 16))};
-	decode_inter_chroma(w, h, sstride_C, src_C, dstride_C, dst_C, ABCD, wod);
+	decode_inter_chroma(w, h, sstride_C, src_C, pstride_C, pred_C, ABCD);
+	int64_t blend_Cb = ((i64x2)chroma_blend)[0];
+	if (blend_Cb != 1 << 16) // {0, 1, 0, 0} is a no-op
+		weight_inter(w >> 1, h >> 1, pstride_C * 2, pred_C, dstride_C * 2, dst_C, blend_Cb);
+	int64_t blend_Cr = ((i64x2)chroma_blend)[1];
+	if (blend_Cr != 1 << 16)
+		weight_inter(w >> 1, h >> 1, pstride_C * 2, pred_C + pstride_C, dstride_C * 2, dst_C + dstride_C, blend_Cr);
 	
-	// tail jump to luma prediction
+	// luma prediction, tail-called when unweighted
 	int xFrac_Y = x & 3;
 	int yFrac_Y = y & 3;
 	size_t dstride_Y = ctx->t.stride[0];
 	uint8_t *dst_Y = ctx->samples_mb[0] + y444[i4x4] * dstride_Y + x444[i4x4];
-	decode_inter_luma((w << 1 & 48) + yFrac_Y * 4 + xFrac_Y, h, sstride_Y, src_Y, dstride_Y, dst_Y, wod);
+	uint8_t *pred_Y = pair2 ? ctx->edge_buf + 1024 : dst_Y;
+	size_t pstride_Y = pair2 ? 16 : dstride_Y;
+	decode_inter_luma((w << 1 & 48) + yFrac_Y * 4 + xFrac_Y, h, sstride_Y, src_Y, pstride_Y, pred_Y);
+	int64_t blend_Y = ((i64x2)luma_blend)[0];
+	if (blend_Y != 1 << 16)
+		weight_inter(w, h, pstride_Y, pred_Y, dstride_Y, dst_Y, blend_Y);
 }

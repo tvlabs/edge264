@@ -194,12 +194,12 @@ static void test_page_boundaries() {
 	static const int8_t offInterHiC[3] = {-36, -40, -48};
 	for (int h = 0; h < 3; h++) {
 		for (int i = 0; i < 48; i++) {
-			decode_inter_luma(i, 4 << h, 32, page + offInterLo[i & 15], 32, page, (i8x16){});
-			decode_inter_luma(i, 4 << h, 32, page + pagesize + offInterHi[i] - (4 << h) * 32, 32, page + pagesize - (4 << (i >> 4)) - ((4 << h) - 1) * 32, (i8x16){});
+			decode_inter_luma(i, 4 << h, 32, page + offInterLo[i & 15], 32, page);
+			decode_inter_luma(i, 4 << h, 32, page + pagesize + offInterHi[i] - (4 << h) * 32, 32, page + pagesize - (4 << (i >> 4)) - ((4 << h) - 1) * 32);
 		}
 		for (int w = 0; w < 3; w++) {
-			decode_inter_chroma(4 << w, 4 << h, 32, page, 32, page, (i8x16){}, (i8x16){});
-			decode_inter_chroma(4 << w, 4 << h, 32, page + pagesize + offInterHiC[w] - (4 << h) * 32, 32, page + pagesize - (4 << w) - ((4 << h) - 1) * 32, (i8x16){}, (i8x16){});
+			decode_inter_chroma(4 << w, 4 << h, 32, page, 32, page, (i8x16){});
+			decode_inter_chroma(4 << w, 4 << h, 32, page + pagesize + offInterHiC[w] - (4 << h) * 32, 32, page + pagesize - (4 << w) - ((4 << h) - 1) * 32, (i8x16){});
 		}
 	}
 	#ifdef _WIN32
@@ -388,18 +388,17 @@ static void test_inter_decoding() {
 		{INTER_16xH_QPEL_23, 118, 155, 181, 255, 148, 12, 92, 121, 158, 184, 255, 151, 15, 95, 124, 161, 127, 158, 223, 150, 32, 54, 95, 130, 161, 226, 153, 34, 57, 98, 133, 164, 136, 164, 244, 109, 0, 75, 101, 139, 167, 247, 112, 1, 78, 104, 142, 170, 145, 175, 248, 128, 8, 81, 111, 148, 178, 250, 131, 11, 84, 114, 151, 181, 154, 180, 255, 147, 11, 91, 120, 157, 183, 255, 150, 14, 94, 123, 160, 186, 157, 222, 149, 32, 53, 94, 129, 160, 225, 152, 33, 56, 97, 132, 163, 228, 163, 243, 108, 0, 74, 100, 138, 166, 246, 111, 0, 77, 103, 141, 169, 249, 174, 247, 127, 7, 80, 110, 147, 177, 250, 130, 10, 83, 113, 150, 180, 251, 179, 255, 146, 10, 90, 119, 156, 182, 255, 149, 13, 93, 122, 159, 185, 255, 221, 148, 31, 52, 93, 128, 159, 224, 151, 33, 55, 96, 131, 162, 227, 154, 242, 107, 0, 73, 99, 137, 165, 245, 110, 0, 76, 102, 140, 168, 248, 113, 248, 128, 5, 79, 109, 146, 176, 249, 129, 9, 82, 112, 149, 179, 251, 132, 253, 132, 12, 89, 118, 155, 181, 255, 148, 12, 92, 121, 158, 184, 255, 151, 255, 154, 18, 98, 127, 158, 223, 150, 32, 54, 95, 130, 161, 226, 153, 34, 156, 35, 60, 101, 136, 164, 244, 109, 0, 75, 101, 139, 167, 247, 112, 1, 115, 2, 81, 107, 145, 175, 248, 128, 8, 81, 111, 148, 178, 250, 131, 11},
 	};
 	for (int i = 0; i < 48; i++) {
-		decode_inter_luma(luma_expect[i][0], i < 16 ? 8 : 16, 21, src + 44, 16, dst, (i8x16){0, 1});
+		decode_inter_luma(luma_expect[i][0], i < 16 ? 8 : 16, 21, src + 44, 16, dst);
 		assert_block(luma_names[luma_expect[i][0]], 16, dst, 4 << (i >> 4), i < 16 ? 8 : 16, luma_expect[i] + 1);
 	}
 	
 	// execute Inter chroma modes and compare to expected block values
 	i8x16 ABCD = {3, 21, 5, 35};
-	i8x16 wod = {0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0};
-	decode_inter_chroma(16, 16, 21, src + 44, 16, dst, ABCD, wod);
+	decode_inter_chroma(16, 16, 21, src + 44, 16, dst, ABCD);
 	assert_block("INTER_CHROMA_16x16", 16, dst, 8, 16, (uint8_t[]){136, 173, 210, 107, 40, 65, 102, 139, 145, 182, 219, 116, 49, 74, 111, 148, 154, 191, 228, 41, 46, 83, 120, 157, 163, 200, 237, 50, 55, 92, 129, 166, 172, 209, 106, 39, 64, 101, 138, 175, 181, 218, 115, 48, 73, 110, 147, 184, 190, 227, 40, 45, 82, 119, 156, 193, 199, 236, 49, 54, 91, 128, 165, 202, 208, 105, 38, 63, 100, 137, 174, 211, 217, 114, 47, 72, 109, 146, 183, 220, 226, 39, 44, 81, 118, 155, 192, 229, 235, 48, 53, 90, 127, 164, 201, 238, 244, 57, 62, 99, 136, 173, 210, 107, 113, 46, 71, 108, 145, 182, 219, 116, 122, 55, 80, 117, 154, 191, 228, 41, 47, 52, 89, 126, 163, 200, 237, 50});
-	decode_inter_chroma(8, 16, 21, src + 44, 16, dst, ABCD, wod);
+	decode_inter_chroma(8, 16, 21, src + 44, 16, dst, ABCD);
 	assert_block("INTER_CHROMA_8x16", 16, dst, 4, 16, (uint8_t[]){136, 173, 210, 107, 145, 182, 219, 116, 154, 191, 228, 41, 163, 200, 237, 50, 172, 209, 106, 39, 181, 218, 115, 48, 190, 227, 40, 45, 199, 236, 49, 54, 208, 105, 38, 63, 217, 114, 47, 72, 226, 39, 44, 81, 235, 48, 53, 90, 244, 57, 62, 99, 113, 46, 71, 108, 122, 55, 80, 117, 47, 52, 89, 126});
-	decode_inter_chroma(4, 8, 21, src + 44, 16, dst, ABCD, wod);
+	decode_inter_chroma(4, 8, 21, src + 44, 16, dst, ABCD);
 	assert_block("INTER_CHROMA_4x8", 16, dst, 2, 8, (uint8_t[]){136, 173, 145, 182, 154, 191, 163, 200, 172, 209, 181, 218, 190, 227, 199, 236});
 	count_pass += 1;
 }
@@ -619,6 +618,7 @@ int main(int argc, char *argv[]) {
 	test("tests/mvc-dpb-full-unpaired", NULL, 0x3da65240);
 	test("tests/mvc-orphan-dependents-gate", NULL, 0x650c421c);
 	test("tests/mvc-eos-parameter-sets", NULL, 0xdd3d7d71);
+	test("tests/weighted-denom7", NULL, 0xf91840a6);
 	test("conformance/AVCv1/AUD_MW_E", NULL, 0x7c4f9ffe);
 	test("conformance/AVCv1/BA1_FT_C", NULL, 0x420267fc);
 	test("conformance/AVCv1/BA1_Sony_D", NULL, 0x12819dd0);

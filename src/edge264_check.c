@@ -565,6 +565,7 @@ int main(int argc, char *argv[]) {
 	test("tests/bumping", NULL, 0x9dcc6704);
 	test("tests/bumping-mvc", NULL, 0x80cdcf49);
 	test("tests/level-violations", NULL, 0xa409788d);
+	test("tests/mixed-entropy-deblock", NULL, 0xa53ef457);
 	test("tests/sei-payloadtype-oob", log_pass, 0x5afb0e05);
 	test("tests/sei-short-payload", log_pass, 0x768d4ee9);
 	test("tests/reader-overrun", log_pass, 0x3273e25c);
@@ -619,6 +620,7 @@ int main(int argc, char *argv[]) {
 	test("tests/mvc-orphan-dependents-gate", NULL, 0x650c421c);
 	test("tests/mvc-eos-parameter-sets", NULL, 0xdd3d7d71);
 	test("tests/weighted-denom7", NULL, 0xf91840a6);
+	test("tests/cavlc8x8-deblock", NULL, 0xba1c5e5b);
 	test("conformance/AVCv1/AUD_MW_E", NULL, 0x7c4f9ffe);
 	test("conformance/AVCv1/BA1_FT_C", NULL, 0x420267fc);
 	test("conformance/AVCv1/BA1_Sony_D", NULL, 0x12819dd0);

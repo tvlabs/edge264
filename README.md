@@ -1,8 +1,8 @@
 # edge264
 
-edge264 is an H.264/AVC cross-platform open-source decoder, focused on **speed** and **ease-of-use**.
+edge264 is an H.264/AVC cross-platform open-source decoder, focused on **speed** and **core simplicity** (for easy tuning to various needs).
 
-It grew up as a research effort on new software engineering practices. It is now steadily progressing towards production-readiness, with a target 1.0 release and API-freeze on **29 January 2027** (see the [roadmap](#roadmap)).
+It grew up as a research effort on new software engineering practices, and is now steadily progressing towards production-readiness, with a target 1.0 release and API-freeze on **29 January 2027** (see the [roadmap](#roadmap)).
 
 ![](README-benchmark.svg)
 
@@ -312,12 +312,12 @@ edge264 carries a goal of experimenting and disseminating programming techniques
 
 # Contributing
 
-Any help or message to tell me in which context you use edge264 is welcome. Nowadays since AI tends to lack hindsight in bug fixes, the best way to report a bug or request a missing feature is to send a test stream. A test stream is either a YAML file to input to `tests/gen_avc.py` (you may use `!template` anchors and aliases to compress them) or a raw `264` file. You may send a PR with the new file(s) in the `tests` directory. They may be stripped to fit under 100ko while keeping the essential failing bit.
+Any help or message to give feedback on your context of use is welcome. Nowadays since AI tends to lack hindsight in bug fixes, the best way to report a bug or request a missing feature is to send a test stream. A test stream is either a YAML file to input to `tests/gen_avc.py` (`!template` anchors are supported for YAML compression) or a raw `264` file. You may send a PR with the new file(s) in the `tests` directory, they will be stripped to fit under 100ko while keeping the essential failing bit.
 
 Be aware that since it is a solo project, pull requests are reviewed on a best-effort basis and may take weeks to months! Feel free to use your favorite LLM to fix locally before I can find time to review it.
 
 <details>
-<summary>List of tests that I have added and plan to add to the test suite</summary>
+<summary>List of tests that are not yet added and pending for the test suite</summary>
 
 | General tests | Expected | Test files |
 | --- | --- | --- |

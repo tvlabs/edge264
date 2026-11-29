@@ -1091,21 +1091,18 @@ static void noinline decode_inter(Edge264Context *ctx, int i, int w, int h) {
 		__builtin_prefetch(pref_Y + 23, 0, 1);
 	}
 	
-	// {w0, w1, offset, shift} for luma, Cb (low half) and Cr (high half)
-	i16x8 luma_blend = {0, 1, 0, 0};
-	i16x8 chroma_blend = {0, 1, 0, 0, 0, 1, 0, 0};
+	// {w0, w1, offset, shift} per plane, with 1 << 16 = {0, 1, 0, 0}
+	int64_t blend_Y = 1 << 16, blend_Cb = 1 << 16, blend_Cr = 1 << 16;
 	int refIdx = mb->refIdx[i8x8];
 	int refIdxX = mb->refIdx[i8x8 ^ 4];
 	int pair2 = ((i8x8 - 4) | refIdxX) >= 0;
 	if (ctx->t.pps.weighted_bipred_idc != 1) {
 		if (pair2) {
 			if (ctx->t.pps.weighted_bipred_idc == 0) { // default2
-				luma_blend = (i16x8){1, 1, offset_plus1(1), 1};
-				chroma_blend = (i16x8){1, 1, offset_plus1(1), 1, 1, 1, offset_plus1(1), 1};
+				blend_Y = blend_Cb = blend_Cr = (int64_t)(i16x4){1, 1, offset_plus1(1), 1};
 			} else { // implicit2
 				int w1 = ctx->implicit_weights[refIdxX][refIdx] - 64;
-				luma_blend = (i16x8){64 - w1, w1, offset_plus1(6), 6};
-				chroma_blend = (i16x8){64 - w1, w1, offset_plus1(6), 6, 64 - w1, w1, offset_plus1(6), 6};
+				blend_Y = blend_Cb = blend_Cr = (int64_t)(i16x4){64 - w1, w1, offset_plus1(6), 6};
 			}
 		}
 	} else if (refIdxX < 0) { // explicit1
@@ -1113,20 +1110,20 @@ static void noinline decode_inter(Edge264Context *ctx, int i, int w, int h) {
 		int logWD_Y = ctx->t.luma_log2_weight_denom;
 		int logWD_C = ctx->t.chroma_log2_weight_denom;
 		if (__builtin_expect(ctx->t.explicit_weights[0][refIdx] < 128, 1))
-			luma_blend = (i16x8){0, ctx->t.explicit_weights[0][refIdx], ctx->t.explicit_offsets[0][refIdx] + offset_plus1(logWD_Y), logWD_Y};
+			blend_Y = (int64_t)(i16x4){0, ctx->t.explicit_weights[0][refIdx], ctx->t.explicit_offsets[0][refIdx] + offset_plus1(logWD_Y), logWD_Y};
 		if (__builtin_expect(ctx->t.explicit_weights[1][refIdx] < 128, 1)) {
-			chroma_blend = (i16x8){0, ctx->t.explicit_weights[1][refIdx], ctx->t.explicit_offsets[1][refIdx] + offset_plus1(logWD_C), logWD_C,
-				0, ctx->t.explicit_weights[2][refIdx], ctx->t.explicit_offsets[2][refIdx] + offset_plus1(logWD_C), logWD_C};
+			blend_Cb = (int64_t)(i16x4){0, ctx->t.explicit_weights[1][refIdx], ctx->t.explicit_offsets[1][refIdx] + offset_plus1(logWD_C), logWD_C};
+			blend_Cr = (int64_t)(i16x4){0, ctx->t.explicit_weights[2][refIdx], ctx->t.explicit_offsets[2][refIdx] + offset_plus1(logWD_C), logWD_C};
 		}
 	} else if (i8x8 >= 4) { // explicit2
 		refIdx += 32;
 		int logWD_Y = ctx->t.luma_log2_weight_denom + 1;
 		int logWD_C = ctx->t.chroma_log2_weight_denom + 1;
-		luma_blend = (i16x8){ctx->t.explicit_weights[0][refIdxX], ctx->t.explicit_weights[0][refIdx],
+		blend_Y = (int64_t)(i16x4){ctx->t.explicit_weights[0][refIdxX], ctx->t.explicit_weights[0][refIdx],
 			((ctx->t.explicit_offsets[0][refIdxX] + ctx->t.explicit_offsets[0][refIdx] + 1) >> 1) + offset_plus1(logWD_Y), logWD_Y};
-		chroma_blend = (i16x8){ctx->t.explicit_weights[1][refIdxX], ctx->t.explicit_weights[1][refIdx],
-			((ctx->t.explicit_offsets[1][refIdxX] + ctx->t.explicit_offsets[1][refIdx] + 1) >> 1) + offset_plus1(logWD_C), logWD_C,
-			ctx->t.explicit_weights[2][refIdxX], ctx->t.explicit_weights[2][refIdx],
+		blend_Cb = (int64_t)(i16x4){ctx->t.explicit_weights[1][refIdxX], ctx->t.explicit_weights[1][refIdx],
+			((ctx->t.explicit_offsets[1][refIdxX] + ctx->t.explicit_offsets[1][refIdx] + 1) >> 1) + offset_plus1(logWD_C), logWD_C};
+		blend_Cr = (int64_t)(i16x4){ctx->t.explicit_weights[2][refIdxX], ctx->t.explicit_weights[2][refIdx],
 			((ctx->t.explicit_offsets[2][refIdxX] + ctx->t.explicit_offsets[2][refIdx] + 1) >> 1) + offset_plus1(logWD_C), logWD_C};
 	}
 	
@@ -1178,10 +1175,8 @@ static void noinline decode_inter(Edge264Context *ctx, int i, int w, int h) {
 	int yFrac_C = y & 7;
 	i32x4 ABCD = {little_endian32(((8 - xFrac_C) | xFrac_C << 8) * ((8 - yFrac_C) | yFrac_C << 16))};
 	decode_inter_chroma(w, h, sstride_C, src_C, pstride_C, pred_C, ABCD);
-	int64_t blend_Cb = ((i64x2)chroma_blend)[0];
-	if (blend_Cb != 1 << 16) // {0, 1, 0, 0} is a no-op
+	if (blend_Cb != 1 << 16)
 		weight_inter(w >> 1, h >> 1, pstride_C * 2, pred_C, dstride_C * 2, dst_C, blend_Cb);
-	int64_t blend_Cr = ((i64x2)chroma_blend)[1];
 	if (blend_Cr != 1 << 16)
 		weight_inter(w >> 1, h >> 1, pstride_C * 2, pred_C + pstride_C, dstride_C * 2, dst_C + dstride_C, blend_Cr);
 	
@@ -1193,7 +1188,6 @@ static void noinline decode_inter(Edge264Context *ctx, int i, int w, int h) {
 	uint8_t *pred_Y = pair2 ? ctx->edge_buf + 1024 : dst_Y;
 	size_t pstride_Y = pair2 ? 16 : dstride_Y;
 	decode_inter_luma((w << 1 & 48) + yFrac_Y * 4 + xFrac_Y, h, sstride_Y, src_Y, pstride_Y, pred_Y);
-	int64_t blend_Y = ((i64x2)luma_blend)[0];
 	if (blend_Y != 1 << 16)
 		weight_inter(w, h, pstride_Y, pred_Y, dstride_Y, dst_Y, blend_Y);
 }

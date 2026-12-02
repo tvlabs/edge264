@@ -507,7 +507,7 @@ static unsigned ppow(unsigned p65536, unsigned k) {
  * with max precision.
 */
 static void recover_slice(Edge264Context *ctx) {
-	// mark all previous mbs as erroneous and assign them an error probability
+	// mark all previous mbs as erroneous and assign them a concealment weight
 	ctx->mby = (unsigned)ctx->t.first_mb_in_slice / (unsigned)ctx->t.pic_width_in_mbs;
 	ctx->mbx = (unsigned)ctx->t.first_mb_in_slice % (unsigned)ctx->t.pic_width_in_mbs;
 	int mb_offset = ctx->mbx + ctx->mby * (ctx->t.pic_width_in_mbs + 1);
@@ -515,12 +515,10 @@ static void recover_slice(Edge264Context *ctx) {
 	unsigned num = ctx->CurrMbAddr - ctx->t.first_mb_in_slice;
 	unsigned div = 65536 - ppow(65194, num);
 	for (unsigned i = 0; i < num; i++) {
-		unsigned p12800 = (!ctx->t.pps.entropy_coding_mode_flag) ?
-			((i + 1) * 12800 + num - 1) / num : // division with upward rounding
-			((div - (65536 - ppow(65194, num - 1 - i))) * 12800 + div - 1) / div;
-		ctx->_mb->error_probability = p12800 >> 7;
-		unsigned p128 = p12800 / 100;
-		__atomic_store_n(&ctx->_mb->recovery_bits, ctx->t.frame_flip_bit + 2, __ATOMIC_RELEASE);
+		unsigned w = (!ctx->t.pps.entropy_coding_mode_flag) ?
+			((i + 1) * 64 + num / 2) / num : // division with rounding
+			((div - (65536 - ppow(65194, num - 1 - i))) * 64 + div / 2) / div;
+		__atomic_store_n(&ctx->_mb->recovery_bits, ctx->t.frame_flip_bit + (w + 1) * 2, __ATOMIC_RELEASE);
 		
 		// point to the next macroblock
 		ctx->_mb++;
@@ -620,9 +618,7 @@ static void recover_frame(Edge264Decoder *dec, int currPic) {
 		if (mb->recovery_bits == flip) {
 			QP = mb->QP_s;
 		} else {
-			if ((mb->recovery_bits & 1) != flip)
-				mb->error_probability = 100;
-			int w = (mb->error_probability * 41 + 32) >> 6; // 0..100 -> 0..64
+			int w = ((mb->recovery_bits & 1) != flip) ? 64 : (mb->recovery_bits >> 1) - 1;
 			int unavail16x16 = (c.mbx == 0 ? 9 : 0) | (c.mbx == width - 1) << 2 | (c.mby == 0 ? 14 : 0);
 			
 			// save the existing samples (with Cb and Cr rows interleaved)
@@ -665,13 +661,13 @@ static void recover_frame(Edge264Decoder *dec, int currPic) {
 				i16x8 vC = (cvtlo8u16(loadu64(saved_C + y)) * w0 + cvtlo8u16(loadu64(qC)) * w1 + round) >> 6;
 				*(int64_t *)qC = ((i64x2)packus16(vC, vC))[0];
 			}
-			mb->mbIsInterFlag = 0;
 			mb->f.v = (i8x16){};
 			mb->f.transform_size_8x8_flag = 1;
 			mb->bits_l = 0;
 			mb->nC_v[0] = mb->nC_v[1] = mb->nC_v[2] = (i8x16){};
 			mb->QP_s = QP;
-			mb->filter_edges = 4 | (~unavail16x16 & 3);
+			mb->deblock_flags = 2 | (~unavail16x16 & 3) << 2;
+			mb->FilterOffsetA = mb->FilterOffsetB = 0;
 			mb->recovery_bits = flip | 2;
 		}
 		
@@ -1659,7 +1655,9 @@ int ADD_VARIANT(parse_pic_parameter_set)(Edge264Decoder *dec,  Edge264UnrefCb un
 	pps.num_ref_idx_active[0] = get_ue16(&dec->gb, 31) + 1;
 	pps.num_ref_idx_active[1] = get_ue16(&dec->gb, 31) + 1;
 	pps.weighted_pred_flag = get_u1(&dec->gb);
-	pps.weighted_bipred_idc = mins(get_uv(&dec->gb, 2), 2);
+	pps.weighted_bipred_idc = get_uv(&dec->gb, 2);
+	if (pps.weighted_bipred_idc == 3)
+		pps.weighted_bipred_idc = 0, dec->gb.oob = 1;
 	pps.QPprime_Y = get_se16(&dec->gb, -26, 25) + 26; // FIXME QpBdOffset
 	get_se16(&dec->gb, -26, 25); // pic_init_qs
 	pps.second_chroma_qp_index_offset = pps.chroma_qp_index_offset = get_se16(&dec->gb, -12, 12);

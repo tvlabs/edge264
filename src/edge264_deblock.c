@@ -288,7 +288,7 @@ static void deblock_CbCr_8bit(Edge264Context *ctx) {
 	uint8_t * restrict p7 = p0 + stride * 7;
 	uint8_t * restrict pE = p7 + stride * 7;
 	i8x16 v0, v1, v2, v3, v4, v5, v6, v7;
-	if (mb->filter_edges & 1) {
+	if (mb->filterLeftMbEdgeFlag) {
 		// load and transpose both 12x8 matrices (with left macroblock)
 		i8x16 xa0 = loadu128(SADDR(p0,  0));
 		i8x16 xa8 = loadu128(SADDR(p0,  1));
@@ -484,7 +484,7 @@ static void deblock_CbCr_8bit(Edge264Context *ctx) {
 	i8x16 h7 = ziphi64(xc3, xc7);
 	
 	// first horizontal edge
-	if (mb->filter_edges & 2) {
+	if (mb->filterTopMbEdgeFlag) {
 		i8x16 hY = (i64x2){*(int64_t *)(SADDR(p0, -4)), *(int64_t *)(SADDR(p0, -3))};
 		i8x16 hZ = (i64x2){*(int64_t *)(SADDR(p0, -2)), *(int64_t *)(SADDR(p0, -1))};
 		if (mbB->mbIsInterFlag & mb->mbIsInterFlag) {
@@ -497,7 +497,7 @@ static void deblock_CbCr_8bit(Edge264Context *ctx) {
 		*(int64_t *)SADDR(p0, -2) = ((i64x2)hZ)[0];
 		*(int64_t *)SADDR(p0, -1) = ((i64x2)hZ)[1];
 	}
-	mb->filter_edges = 0; // prevent redundant deblocking with deblock_idc==2 and ASO
+	mb->filterInternalEdgesFlag = 0; // prevent redundant deblocking with deblock_idc==2 and ASO
 	*(int64_t *)SADDR(p0,  0) = ((i64x2)h0)[0];
 	*(int64_t *)SADDR(p0,  1) = ((i64x2)h0)[1];
 	*(int64_t *)SADDR(p0,  2) = ((i64x2)h1)[0];
@@ -534,7 +534,7 @@ static void deblock_Y_8bit(Edge264Context *ctx) {
 	uint8_t * restrict p7 = p0 + stride * 7;
 	uint8_t * restrict pE = p7 + stride * 7;
 	i8x16 v0, v1, v2, v3, v4, v5, v6, v7;
-	if (mb->filter_edges & 1) {
+	if (mb->filterLeftMbEdgeFlag) {
 		// load and transpose the left 12x16 matrix
 		i8x16 xa0 = loadu128(SADDR(p0,  0));
 		i8x16 xa1 = loadu128(SADDR(p0,  1));
@@ -804,7 +804,7 @@ static void deblock_Y_8bit(Edge264Context *ctx) {
 	i8x16 h7 = ziphi64(xg3, xg7);
 	
 	// first horizontal edge
-	if (mb->filter_edges & 2) {
+	if (mb->filterTopMbEdgeFlag) {
 		i8x16 hx = *(i8x16 *)SADDR(p0, -3);
 		i8x16 hy = *(i8x16 *)SADDR(p0, -2);
 		i8x16 hz = *(i8x16 *)SADDR(p0, -1);
@@ -935,20 +935,20 @@ static noinline void deblock_mb(Edge264Context *ctx)
 		{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 4, 4, 5, 5, 6, 7, 8, 8, 10, 11, 12, 13, 15, 17},
 		{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 6, 6, 7, 8, 9, 10, 11, 13, 14, 16, 18, 20, 23, 25},
 	};
-	if (!mb->filter_edges)
+	if (!mb->filterInternalEdgesFlag)
 		return;
 	
 	// compute all values of alpha and beta for each of the color planes first
-	mbA = (mb->filter_edges & 1) ? mb - 1 : mb;
-	mbB = (mb->filter_edges & 2) ? mb - 1 - ctx->t.pic_width_in_mbs : mb;
+	mbA = mb->filterLeftMbEdgeFlag ? mb - 1 : mb;
+	mbB = mb->filterTopMbEdgeFlag ? mb - 1 - ctx->t.pic_width_in_mbs : mb;
 	i8x16 zero = {};
 	i8x16 qP = set32((int32_t)mb->QP_s);
 	i32x4 qPAB = {(int32_t)mbA->QP_s, (int32_t)mbB->QP_s};
 	i8x16 qPav = avgu8(qP, ziplo64(qP, qPAB)); // mid/mid/A/B
 	i8x16 c51 = set8(51);
 	// ARM64 can use vsqaddq_u8 here but this is not critical
-	i8x16 indexA = minu8(max8(qPav + set8(ctx->t.FilterOffsetA), zero), c51);
-	i8x16 indexB = minu8(max8(qPav + set8(ctx->t.FilterOffsetB), zero), c51);
+	i8x16 indexA = minu8(max8(qPav + set8(mb->FilterOffsetA), zero), c51);
+	i8x16 indexB = minu8(max8(qPav + set8(mb->FilterOffsetB), zero), c51);
 	i8x16 c4 = set8(4);
 	i8x16 Am4 = subsu8(indexA, c4);
 	ctx->alpha_v = shuffle3((const i8x16 *)idx2alpha, Am4);

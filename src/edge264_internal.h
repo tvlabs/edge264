@@ -127,7 +127,7 @@ typedef struct {
  * technique we spare the use of intermediate caches thus reduce memory writes.
  * 
  * In 9.3.3.1.1, ctxIdxInc is always the result of flagA+flagB or flagA+2*flagB,
- * so we use Edge264MbFlags to pack flags together to allow adding them in
+ * so we use Edge264CtxIdxFlags to pack flags together to allow adding them in
  * parallel with flagsA + flagsB + (flagsB & twice).
  * 
  * CABAC bit values of 8x8 blocks are stored in compact 8-bit patterns that
@@ -150,24 +150,32 @@ typedef union {
 		union { uint8_t inter_eqs[4]; uint32_t inter_eqs_s; }; // 2 flags per 4x4 block storing right/bottom equality of mvs&ref, not part of ctxIdxInc but packed here to save space
 	};
 	i8x16 v;
-} Edge264MbFlags;
-static const Edge264MbFlags flags_twice = {
+} Edge264CtxIdxFlags;
+static const Edge264CtxIdxFlags flags_twice = {
 	.CodedBlockPatternChromaDC = 1,
 	.CodedBlockPatternChromaAC = 1,
 	.coded_block_flags_16x16 = {1, 1, 1},
 };
 typedef struct {
-	uint8_t error_probability; // 0..100, must be first for outside API
-	uint8_t recovery_bits; // 0..3, bit 0 is flipped for each new frame, bit 1 signals error
-	uint8_t mbIsInterFlag; // 0..1
-	uint8_t filter_edges; // 0..7, bits 0-1 enable deblocking of A/B edges, bit 2 signals that deblocking is pending
+	union {
+		struct {
+			uint8_t mbIsInterFlag:1; // 0..1
+			uint8_t filterInternalEdgesFlag:1; // 0..1, cleared once deblocked
+			uint8_t filterLeftMbEdgeFlag:1; // 0..1
+			uint8_t filterTopMbEdgeFlag:1; // 0..1
+		};
+		uint8_t deblock_flags; // all 4 bits above
+	};
+	int8_t FilterOffsetA; // -12..12
+	int8_t FilterOffsetB; // -12..12
+	uint8_t recovery_bits; // bit 0 is flipped for each new frame, bits 1-7 are 0 if correct or a 1..65 concealment weight
 	union { int8_t QP[3]; i8x4 QP_s; }; // [iYCbCr], -36..51, _36..39, -36..39, QP in the spec (signed version)
 	union { uint32_t bits[2]; uint64_t bits_l; }; // 0..0xffffff {cbp/ref_idx_nz, cbf_Y/Cb/Cr 8x8}
 	union { int8_t Intra4x4PredMode[16]; int32_t Intra4x4PredMode_s[4]; i8x16 Intra4x4PredMode_v; }; // [i4x4]
 	union { uint8_t nC[48]; int32_t nC_s[12]; i8x16 nC_v[3]; }; // 0..16 for CAVLC (number of coeffs) and deblocking, 0 if unavailable
 	union { uint8_t absMvd[64]; int64_t absMvd_l[8]; i8x16 absMvd_v[4]; }; // [LX][i4x4][compIdx], 0..128
 	// fields used by mbCol thus kept together for slice prefetching (do not reorder!)
-	Edge264MbFlags f;
+	Edge264CtxIdxFlags f;
 	union { int8_t refIdx[8]; int32_t refIdx_s[2]; int64_t refIdx_l; }; // [LX][i8x8], -1..31
 	union { int8_t refPic[8]; int32_t refPic_s[2]; int64_t refPic_l; }; // [LX][i8x8], -1..63
 	union { int16_t mvs[64]; int32_t mvs_s[32]; int64_t mvs_l[16]; i16x8 mvs_v[8]; }; // [LX][i4x4][compIdx], -32768..32767
@@ -315,7 +323,7 @@ typedef struct Edge264Context {
 	const Edge264Macroblock * _mbD; // backup storage for macro mbD
 	const Edge264Macroblock *mbCol;
 	Edge264Decoder *d;
-	Edge264MbFlags inc; // increments for CABAC indices of macroblock syntax elements
+	Edge264CtxIdxFlags inc; // increments for CABAC indices of macroblock syntax elements
 	union { uint8_t unavail4x4[48]; i8x16 unavail4x4_v[3]; }; // unavailability of neighbouring A/B/C/D blocks
 	union { uint8_t nC_inc[3][16]; i8x16 nC_inc_v[3]; }; // stores the intra/inter default increment from unavailable neighbours (9.3.3.1.1.9)
 	union { uint8_t cabac[1024]; i8x16 cabac_v[64]; };

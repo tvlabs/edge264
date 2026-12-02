@@ -579,7 +579,7 @@ int main(int argc, char *argv[]) {
 	test("tests/two-view-storage", NULL, 0x30d3b32f);
 	test("tests/mvc-gop16-dpb-cabac", NULL, 0xd56bafff);
 	test("tests/mvc-gop16-dpb-cavlc", NULL, 0xd10b501b);
-	test("tests/poc-overflow", NULL, 0xf67f8641);
+	test("tests/poc-overflow", NULL, 0x90ee2cb7);
 	test("tests/reflist-num-overflow", log_pass, 0xcb70c44a);
 	test("tests/interview-colocated", NULL, 0x2bc55179);
 	test("tests/mvc-interview-reflist", NULL, 0xa40673ec);
@@ -621,6 +621,7 @@ int main(int argc, char *argv[]) {
 	test("tests/mvc-eos-parameter-sets", NULL, 0xdd3d7d71);
 	test("tests/weighted-denom7", NULL, 0xf91840a6);
 	test("tests/cavlc8x8-deblock", NULL, 0xba1c5e5b);
+	test("tests/weighted-bipred-reserved", NULL, 0x962f83c3);
 	test("conformance/AVCv1/AUD_MW_E", NULL, 0x7c4f9ffe);
 	test("conformance/AVCv1/BA1_FT_C", NULL, 0x420267fc);
 	test("conformance/AVCv1/BA1_Sony_D", NULL, 0x12819dd0);

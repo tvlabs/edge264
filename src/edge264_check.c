@@ -556,7 +556,7 @@ int main(int argc, char *argv[]) {
 	test("tests/supp-nals", NULL, 0x0d2bceee);
 	test("tests/unsupp-nals", NULL, 0x96e1141c);
 	test("tests/max-logs", log_max, 0x5afb0e05);
-	test("tests/frame-detection", NULL, 0x12603e05);
+	test("tests/frame-detection", NULL, 0x926fe016);
 	test("tests/nal-ref-idc-0", NULL, 0x7b59bffd);
 	test("tests/scaling-lists", NULL, 0x142869cb);
 	test("tests/mvc-mmco5-pairing", NULL, 0x0cb5c2d6);

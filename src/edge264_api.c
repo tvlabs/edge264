@@ -114,11 +114,11 @@ Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg,
 		return aligned_free(dec), NULL;
 	memset(dec->PPS, 0, sizeof(*dec->PPS));
 	dec->log_base_us = get_relative_time_us();
-	dec->currPic[0] = dec->currPic[1] = -1;
+	dec->au.currPic[0] = dec->au.currPic[1] = -1;
 	dec->PrevRefFrameNum[0] = dec->PrevRefFrameNum[1] = -1;
 	dec->prevFrameId = UINT_MAX; // wraps to 0 for the first frame
 	dec->inter_view_flag = 1;
-	dec->inter_view_ref = 1;
+	dec->au.inter_view_ref = 1;
 	dec->base_views = UINT64_MAX;
 	dec->frame_top_poc = dec->frame_bottom_poc = INT64_MIN;
 	dec->last_output_poc = INT64_MIN;
@@ -329,8 +329,8 @@ int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *e
 	}
 	int ret = parser(dec, unref_cb, unref_arg);
 	// printf("nal_unit_type=%d, ret=%d\n\n", dec->nal_unit_type, ret);
-	assert(__builtin_popcountll((dec->next_short_term_frames | dec->next_long_term_frames) & dec->base_views) <= maxs(dec->max_num_ref_frames[0], 1));
-	assert(__builtin_popcountll((dec->next_short_term_frames | dec->next_long_term_frames) & ~dec->base_views) <= maxs(dec->max_num_ref_frames[1], 1));
+	assert(__builtin_popcountll((dec->au.next_short_term_frames | dec->au.next_long_term_frames) & dec->base_views) <= maxs(dec->max_num_ref_frames[0], 1));
+	assert(__builtin_popcountll((dec->au.next_short_term_frames | dec->au.next_long_term_frames) & ~dec->base_views) <= maxs(dec->max_num_ref_frames[1], 1));
 	assert(__builtin_popcountll(dec->to_get_frames & ~dec->output_frames & dec->base_views) <= dec->sps[0].max_num_reorder_frames);
 	assert(__builtin_popcountll(dec->to_get_frames & ~dec->output_frames & ~dec->base_views) <= dec->sps[1].max_num_reorder_frames);
 	assert(__builtin_popcountll(dpb_frames(dec, 0)) <= dec->sps[0].max_dec_frame_buffering);

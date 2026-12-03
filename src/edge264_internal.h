@@ -381,6 +381,37 @@ typedef struct Edge264Context {
 
 
 /**
+ * Access unit state changed by slice headers, parsed into temporary storage
+ * which overwrites the decoder copy once the header is valid (local_* fields
+ * only pass values between parsing functions).
+ */
+typedef struct {
+	int8_t view_id; // 0..1, view of the last slice accepted
+	int8_t currPic[2]; // [view], slot of each view of the current frame, or -1 if absent
+	int8_t is_curr_ref[2]; // [view], nal_ref_idc != 0
+	int8_t is_idr_frame;
+	int8_t is_mmco5_frame; // applied by end_access_unit to all views
+	int8_t inter_view_ref; // 0..1, inter_view_flag of the base view
+	int8_t local_mmco5Pic; // slot of the current view rebased by the mmco5 of the frame being ended, or -1
+	uint8_t pic_parameter_set_id; // of the last view entered, for detecting new access units
+	int32_t idr_pic_id; // of the last view entered, for detecting new access units
+	int32_t pic_order_cnt_lsb; // of the last view entered, for detecting new access units
+	int32_t delta_pic_order_cnt_bottom; // of the last view entered, for detecting new access units
+	int32_t delta_pic_order_cnt0; // of the last view entered, for detecting new access units
+	int32_t delta_pic_order_cnt1; // of the last view entered, for detecting new access units
+	int32_t local_FrameNum; // of the current slice
+	int64_t local_TopFieldOrderCnt; // of the current slice, including poc_msb
+	int64_t local_BottomFieldOrderCnt; // of the current slice, including poc_msb
+	uint64_t local_gap_pics; // slots reserved for the non-existing frames of a frame_num gap
+	uint64_t local_gap_unrefs; // short-term references removed to make room for non-existing frames
+	uint64_t next_short_term_frames; // short-term/non-existing references to apply at end_access_unit
+	uint64_t next_long_term_frames; // long-term/non-existing references to apply at end_access_unit
+	union { int8_t next_LongTermFrameIdx[64]; i8x16 next_LongTermFrameIdx_v[4]; }; // to apply at end_access_unit
+} Edge264AccessUnit;
+
+
+
+/**
  * This structure stores all variables scoped to the entire stream.
  * 
  * These fields are divided in four scopes, from outermost to innermost:
@@ -500,23 +531,9 @@ typedef struct Edge264Decoder {
 	union { int8_t prev_LongTermFrameIdx[64]; i8x16 prev_LongTermFrameIdx_v[4]; }; // values before decoding current view
 	
 	// access unit scope
-	int8_t currPic[2]; // [view], slot of each view of the current frame, or -1 if absent
-	int8_t is_curr_ref[2]; // [view], nal_ref_idc != 0
-	int8_t is_idr_frame;
-	int8_t is_mmco5_frame; // applied by end_access_unit to all views
-	int8_t inter_view_ref; // 0..1, inter_view_flag of the base view
-	int8_t last_view_id; // 0..1, view of the last slice accepted
-	uint8_t pic_parameter_set_id; // of the last view entered, for detecting new access units
-	int32_t idr_pic_id; // of the last view entered, for detecting new access units
-	int32_t pic_order_cnt_lsb; // of the last view entered, for detecting new access units
-	int32_t delta_pic_order_cnt_bottom; // of the last view entered, for detecting new access units
-	int32_t delta_pic_order_cnt0; // of the last view entered, for detecting new access units
-	int32_t delta_pic_order_cnt1; // of the last view entered, for detecting new access units
 	int64_t frame_top_poc; // POC of the current frame, withheld by get_frame until the frame ends
 	int64_t frame_bottom_poc;
-	uint64_t next_short_term_frames; // short-term/non-existing references to apply at end_access_unit
-	uint64_t next_long_term_frames; // long-term/non-existing references to apply at end_access_unit
-	union { int8_t next_LongTermFrameIdx[64]; i8x16 next_LongTermFrameIdx_v[4]; }; // to apply at end_access_unit
+	Edge264AccessUnit au;
 } Edge264Decoder;
 
 
@@ -1420,7 +1437,7 @@ static always_inline unsigned ready_tasks(Edge264Decoder *dec) {
 	return ready;
 }
 static inline uint64_t dpb_frames(Edge264Decoder *dec, int view) {
-	return (dec->next_short_term_frames | dec->next_long_term_frames | dec->to_get_frames & ~dec->output_frames) & (dec->base_views ^ -view);
+	return (dec->au.next_short_term_frames | dec->au.next_long_term_frames | dec->to_get_frames & ~dec->output_frames) & (dec->base_views ^ -view);
 }
 static inline uint64_t unavail_frames(Edge264Decoder *dec) {
 	return dec->prev_short_term_frames | dec->prev_long_term_frames | dec->to_get_frames | dec->output_frames;
@@ -1576,10 +1593,7 @@ static noinline void parse_slice_data_cavlc(Edge264Context *ctx);
 static noinline void parse_slice_data_cabac(Edge264Context *ctx);
 
 // edge264_headers.c
-static void recover_frame(Edge264Decoder *dec, int currPic);
-static int bump_frame(Edge264Decoder *dec, int view_id);
 static int new_sequence(Edge264Decoder *dec);
-static int alloc_frame(Edge264Decoder *dec, int id, int errno_on_fail);
 void *worker_loop(void *d);
 void *worker_loop_v2(void *d);
 void *worker_loop_v3(void *d);

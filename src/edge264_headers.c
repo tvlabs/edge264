@@ -42,6 +42,8 @@ static void bump_extra_frames(Edge264Decoder *dec, int view_id, int extra) {
 	}
 }
 
+
+
 static void bump_prior_frames(Edge264Decoder *dec) {
 	for (uint64_t o = dec->to_get_frames & ~dec->output_frames; o; o &= o - 1) {
 		int pic = __builtin_ctzll(o);
@@ -50,7 +52,13 @@ static void bump_prior_frames(Edge264Decoder *dec) {
 	}
 }
 
-static int alloc_frame(Edge264Decoder *dec, int id, int errno_on_fail) {
+
+
+static int alloc_frame(Edge264Decoder *dec, int id) {
+	if (dec->samples_buffers[id] != NULL)
+		return 0;
+	int view = ~dec->base_views >> id & 1;
+	int errno_on_fail = id - __builtin_ctzll(dec->base_views ^ -view) <= dec->sps[view].max_dec_frame_buffering ? ENOMEM : ENOBUFS;
 	int mbs = (dec->sps[0].pic_width_in_mbs + 1) * dec->sps[0].pic_height_in_mbs - 1;
 	unsigned samples_size = dec->plane_size_Y + dec->plane_size_C + 16; // plus margin for overreads
 	unsigned mbs_size = sizeof(Edge264Macroblock) * mbs;
@@ -69,301 +77,32 @@ static int alloc_frame(Edge264Decoder *dec, int id, int errno_on_fail) {
 	}
 }
 
-static int insert_missing_view(Edge264Decoder *dec, int view_id) {
-	int ret;
-	uint64_t side = dec->base_views ^ -view_id;
-	if (!(side & ~unavail_frames(dec)))
-		return ENOBUFS; // exit here if we must wait for get_frame to consume and return a frame slot
-	uint64_t avail;
-	while (!(avail = side & ~unavail_frames(dec) & ~depended_frames(dec)))
-		pthread_cond_wait(&dec->task_complete, &dec->lock);
-	int pic = __builtin_ctzll(avail);
-	Edge264SeqParameterSet *sps = &dec->sps[view_id];
-	if (dec->samples_buffers[pic] == NULL &&
-		(ret = alloc_frame(dec, pic, pic - __builtin_ctzll(side) <= sps->max_dec_frame_buffering ? ENOMEM : ENOBUFS)))
-		return ret;
-	int src = -1, highest = INT_MIN;
-	for (uint64_t r = (dec->prev_short_term_frames | dec->prev_long_term_frames) & side; r; r &= r - 1) {
-		int ref = __builtin_ctzll(r);
-		if (dec->FrameNums[ref] > highest && dec->next_deblock_addr[ref] == INT_MAX)
-			highest = dec->FrameNums[src = ref];
-	}
-	Edge264Macroblock *m = dec->mb_buffers[pic];
-	int mbs = (dec->sps[0].pic_width_in_mbs + 1) * dec->sps[0].pic_height_in_mbs - 1;
-	if (src >= 0) {
-		memcpy(dec->samples_buffers[pic], dec->samples_buffers[src], dec->plane_size_Y + dec->plane_size_C);
-		memcpy(m, dec->mb_buffers[src], sizeof(*m) * mbs);
-	} else {
-		memset(dec->samples_buffers[pic], 128, dec->plane_size_Y + dec->plane_size_C);
-		for (int j = 0; j < mbs; j++)
-			m[j] = unavail_mb;
-	}
-	int flip = src >= 0 ? dec->frame_flip_bits >> src & 1 : 0;
-	dec->frame_flip_bits = (dec->frame_flip_bits & ~(1ull << pic)) | (uint64_t)flip << pic;
-	dec->erroneous_frames |= 1ull << pic;
-	dec->to_get_frames |= 1ull << pic;
-	dec->FrameIds[pic] = ++dec->prevFrameId;
-	dec->FrameNums[pic] = dec->PrevRefFrameNum[view_id];
-	dec->remaining_mbs[pic] = 0;
-	dec->next_deblock_addr[pic] = INT_MAX;
-	dec->FieldOrderCnt[pic][0] = dec->frame_top_poc;
-	dec->FieldOrderCnt[pic][1] = dec->frame_bottom_poc;
-	dec->currPic[view_id] = pic;
-	dec->next_short_term_frames = (dec->next_short_term_frames & ~side) | (dec->prev_short_term_frames & side);
-	dec->next_long_term_frames = (dec->next_long_term_frames & ~side) | (dec->prev_long_term_frames & side);
-	for (uint64_t r = dec->prev_long_term_frames & side; r; r &= r - 1) {
-		int i = __builtin_ctzll(r);
-		dec->next_LongTermFrameIdx[i] = dec->prev_LongTermFrameIdx[i];
-	}
-	bump_extra_frames(dec, view_id, 0);
-	return 0;
-}
 
-static int insert_gap_frames(Edge264Decoder *dec, Edge264SeqParameterSet *sps, int view_id, int FrameNum) {
-	int ret;
-	// make enough non-reference slots by dereferencing short-term and non-existing frames
-	uint64_t side = dec->base_views ^ -view_id;
-	int sref_slots = maxs(maxs(dec->max_num_ref_frames[view_id], 1) - __builtin_popcountll(dec->prev_long_term_frames & ~dec->prev_short_term_frames & side), 0);
-	int non_existing = mins(FrameNum - dec->PrevRefFrameNum[view_id] - 1, sref_slots);
-	// non-existing frames will copy the last reference frame or be gray
-	int src = -1, highest = INT_MIN;
-	for (uint64_t r = (dec->prev_short_term_frames | dec->prev_long_term_frames) & side; r; r &= r - 1) {
-		int pic = __builtin_ctzll(r);
-		if (dec->FrameNums[pic] > highest && dec->next_deblock_addr[pic] == INT_MAX)
-			highest = dec->FrameNums[src = pic];
-	}
-	for (int num_srefs = non_existing + __builtin_popcountll(dec->prev_short_term_frames & side); num_srefs > sref_slots; num_srefs--) {
-		int unref = 0, lowest = INT_MAX;
-		for (uint64_t r = dec->prev_short_term_frames & side; r; r &= r - 1) {
-			int i = __builtin_ctzll(r);
-			if (dec->FrameNums[i] < lowest)
-				lowest = dec->FrameNums[unref = i];
-		}
-		uint64_t keep = ~(1ull << unref);
-		dec->prev_short_term_frames &= keep;
-		dec->prev_long_term_frames &= keep;
-		dec->next_short_term_frames &= keep;
-		dec->next_long_term_frames &= keep;
-	}
-	// bump frames until there are enough available slots in the DPB
-	assert(dec->currPic[view_id] < 0);
-	bump_extra_frames(dec, view_id, non_existing);
-	assert(non_existing + __builtin_popcountll(dpb_frames(dec, view_id)) <= sps->max_dec_frame_buffering);
-	if (__builtin_popcountll(side & ~unavail_frames(dec)) < non_existing)
-		return ENOBUFS; // exit here if we must wait for get_frame to consume and return enough frames
-	// wait until enough empty slots are undepended
-	uint64_t avail;
-	while (__builtin_popcountll(avail = side & ~unavail_frames(dec) & ~depended_frames(dec)) < non_existing)
-		pthread_cond_wait(&dec->task_complete, &dec->lock);
-	// finally insert the last non-existing frames one by one
-	for (unsigned UnusedShortTermFrameNum = FrameNum - non_existing; UnusedShortTermFrameNum < FrameNum; UnusedShortTermFrameNum++) {
-		int pic = __builtin_ctzll(avail);
-		if (dec->samples_buffers[pic] == NULL &&
-			(ret = alloc_frame(dec, pic, pic - __builtin_ctzll(side) <= sps->max_dec_frame_buffering ? ENOMEM : ENOBUFS)))
-			return ret;
-		// src might have just been dereferenced and reused
-		if (pic != src) {
-			Edge264Macroblock *m = dec->mb_buffers[pic];
-			int mbs = (sps->pic_width_in_mbs + 1) * sps->pic_height_in_mbs - 1;
-			if (src >= 0) {
-				memcpy(dec->samples_buffers[pic], dec->samples_buffers[src], dec->plane_size_Y + dec->plane_size_C);
-				memcpy(m, dec->mb_buffers[src], sizeof(*m) * mbs);
-			} else {
-				memset(dec->samples_buffers[pic], 128, dec->plane_size_Y + dec->plane_size_C);
-				for (int j = 0; j < mbs; j++)
-					m[j] = unavail_mb;
-			}
-			int flip = src >= 0 ? dec->frame_flip_bits >> src & 1 : 0;
-			dec->frame_flip_bits = (dec->frame_flip_bits & ~(1ull << pic)) | (uint64_t)flip << pic;
-		}
-		avail &= avail - 1;
-		dec->erroneous_frames |= 1ull << pic;
-		dec->prev_short_term_frames |= 1ull << pic;
-		dec->prev_long_term_frames |= 1ull << pic;
-		dec->next_short_term_frames |= 1ull << pic;
-		dec->next_long_term_frames |= 1ull << pic;
-		dec->FrameNums[pic] = UnusedShortTermFrameNum;
-		dec->FrameIds[pic] = ++dec->prevFrameId;
-		int PicOrderCnt = 0;
-		if (sps->pic_order_cnt_type == 2) {
-			PicOrderCnt = UnusedShortTermFrameNum * 2;
-		} else if (sps->num_ref_frames_in_pic_order_cnt_cycle > 0 && UnusedShortTermFrameNum > 0) {
-			PicOrderCnt = ((UnusedShortTermFrameNum - 1) / sps->num_ref_frames_in_pic_order_cnt_cycle) *
-				sps->PicOrderCntDeltas[sps->num_ref_frames_in_pic_order_cnt_cycle - 1] +
-				sps->PicOrderCntDeltas[(UnusedShortTermFrameNum - 1) % sps->num_ref_frames_in_pic_order_cnt_cycle];
-		}
-		int64_t upper = (int64_t)dec->poc_msb << 32;
-		dec->FieldOrderCnt[pic][0] = upper + PicOrderCnt;
-		dec->FieldOrderCnt[pic][1] = upper + PicOrderCnt + sps->offset_for_top_to_bottom_field;
-		dec->remaining_mbs[pic] = 0;
-		dec->next_deblock_addr[pic] = INT_MAX;
-	}
-	dec->PrevRefFrameNum[view_id] = FrameNum - 1; // even if no frame was inserted
-	return 0;
-}
-
-
-
-/**
- * An access unit ends when a slice of the next one is detected as per 7.4.1.2.4:
- * _ frame_num differs (FrameNums holds the value unaffected by mmco5)
- * _ pic_parameter_set_id differs
- * _ nal_ref_idc differs
- * _ pic_order_cnt_type=0 and pic_order_cnt_lsb or delta_pic_order_cnt_bottom differs
- * _ pic_order_cnt_type=1 and delta_pic_order_cnt[0] or [1] differs
- * _ idr_pic_id differs (useful on streams of IDRs), with -1 when IdrPicFlag=0
- * _ view_id differs
- * Views may come in any order inside an access unit, but each view must finish
- * before starting the other.
- */
-static int end_access_unit(Edge264Decoder *dec) {
-	int ret;
-	if (dec->frame_top_poc == INT64_MIN)
-		return 0;
-	
-	// complete both open views
-	for (int view_id = 0; view_id < 2; view_id++) {
-		int pic = dec->currPic[view_id];
-		if (pic < 0) {
-			if ((ret = insert_missing_view(dec, view_id)))
-				return ret;
-			continue;
-		}
-		// FIXME conceal with threads
-		if (dec->next_deblock_addr[pic] != INT_MAX && dec->n_threads == 0)
-			recover_frame(dec, pic);
-		if (dec->is_curr_ref[view_id]) {
-			dec->PrevRefFrameNum[view_id] = dec->FrameNums[pic];
-			dec->prevPicOrderCnt[view_id] = (int32_t)dec->FieldOrderCnt[pic][0];
-		}
-		if (!~dec->base_views) break;
-	}
-	
-	// mmco5 in any view applies to all views, since G.8.1 requires them to keep equal POCs
-	if (dec->is_mmco5_frame) {
-		dec->poc_msb++;
-		for (int view_id = 0; view_id < 2; view_id++) {
-			int pic = dec->currPic[view_id];
-			int TopFieldOrderCnt = dec->FieldOrderCnt[pic][0];
-			int BottomFieldOrderCnt = dec->FieldOrderCnt[pic][1];
-			int tempPicOrderCnt = mins(TopFieldOrderCnt, BottomFieldOrderCnt);
-			dec->FieldOrderCnt[pic][0] = ((int64_t)dec->poc_msb << 32) + TopFieldOrderCnt - tempPicOrderCnt;
-			dec->FieldOrderCnt[pic][1] = ((int64_t)dec->poc_msb << 32) + BottomFieldOrderCnt - tempPicOrderCnt;
-			dec->FrameNums[pic] = 0;
-			uint64_t self = 1ull << pic;
-			if ((dec->next_short_term_frames | dec->next_long_term_frames) & self) {
-				dec->PrevRefFrameNum[view_id] = 0;
-				dec->prevPicOrderCnt[view_id] = (unsigned)TopFieldOrderCnt - tempPicOrderCnt;
-			}
-			uint64_t keep = ~(dec->base_views ^ -view_id) | self;
-			dec->next_short_term_frames &= keep;
-			dec->next_long_term_frames &= keep;
-			if (!~dec->base_views) break;
-		}
-	}
-	dec->prev_short_term_frames = dec->next_short_term_frames;
-	dec->prev_long_term_frames = dec->next_long_term_frames;
-	memcpy(dec->prev_LongTermFrameIdx, dec->next_LongTermFrameIdx, sizeof(dec->prev_LongTermFrameIdx));
-	dec->currPic[0] = dec->currPic[1] = -1;
-	dec->is_idr_frame = dec->is_mmco5_frame = 0;
-	dec->inter_view_ref = 1;
-	dec->frame_top_poc = dec->frame_bottom_poc = INT64_MIN;
-	return 0;
-}
-
-static void start_view(Edge264Decoder *dec, Edge264SeqParameterSet *sps, int currPic, int TopFieldOrderCnt, int BottomFieldOrderCnt) {
-	int view_id = ~dec->base_views >> currPic & 1;
-	uint64_t bit = 1ull << currPic;
-	
-	// start a new frame if none is open
-	if (dec->frame_top_poc == INT64_MIN) {
-		int64_t upper = (int64_t)(dec->poc_msb + dec->IdrPicFlag) << 32;
-		dec->frame_top_poc = upper + TopFieldOrderCnt;
-		dec->frame_bottom_poc = upper + BottomFieldOrderCnt;
-	}
-	
-	// an IDR in any view starts a new GOP
-	if (dec->IdrPicFlag && !dec->is_idr_frame) {
-		dec->is_idr_frame = 1;
-		bump_prior_frames(dec);
-		dec->poc_msb++;
-	}
-	
-	dec->currPic[view_id] = currPic;
-	dec->erroneous_frames &= ~bit;
-	dec->frame_flip_bits ^= bit;
-	dec->FrameIds[currPic] = ++dec->prevFrameId;
-	dec->remaining_mbs[currPic] = sps->pic_width_in_mbs * sps->pic_height_in_mbs;
-	dec->next_deblock_addr[currPic] = 0;
-	dec->FieldOrderCnt[currPic][0] = ((int64_t)dec->poc_msb << 32) + TopFieldOrderCnt;
-	dec->FieldOrderCnt[currPic][1] = ((int64_t)dec->poc_msb << 32) + BottomFieldOrderCnt;
-	log_dec(dec, "  FrameId: %u\n", dec->FrameIds[currPic]);
-	
-	dec->to_get_frames |= bit;
-}
-
-static int new_sequence(Edge264Decoder *dec) {
-	int ret = end_access_unit(dec);
-	if (ret)
-		return ret;
-	// bump all frames, returning ENOBUFS until they are consumed
-	dec->output_frames |= dec->to_get_frames;
-	// FIXME interrupt all threads then wait until they are back to wait
-	while (dec->busy_tasks)
-		pthread_cond_wait(&dec->task_complete, &dec->lock);
-	if (dec->to_get_frames | dec->output_frames)
-		return ENOBUFS;
-	memset((void *)dec + offsetof(Edge264Decoder, hH), 0, sizeof(*dec) - offsetof(Edge264Decoder, hH));
-	dec->poc_msb++;
-	dec->currPic[0] = dec->currPic[1] = -1;
-	dec->PrevRefFrameNum[0] = dec->PrevRefFrameNum[1] = -1;
-	dec->max_num_ref_frames[0] = dec->sps[0].max_num_ref_frames;
-	dec->max_num_ref_frames[1] = dec->sps[1].max_num_ref_frames;
-	dec->base_views = UINT64_MAX;
-	dec->inter_view_ref = 1;
-	dec->frame_top_poc = dec->frame_bottom_poc = INT64_MIN;
-	dec->last_output_poc = INT64_MIN;
-	return 0;
-}
-
-/**
- * Updates the max_num_ref_frames limits based on SPS/SSPS and whether MVC is
- * enabled.
- */
-static int update_ref_caps(Edge264Decoder *dec, int enable_mvc) {
-	uint64_t base_views = dec->base_views & UINT64_MAX >> enable_mvc * 32;
-	int cap = ~base_views ? 8 : 16;
-	uint64_t refs = dec->next_short_term_frames | dec->next_long_term_frames;
-	if ((__builtin_popcountll(refs & base_views) > maxs(mins(dec->sps[0].max_num_ref_frames, cap), 1) ||
-		__builtin_popcountll(refs & ~base_views) > maxs(mins(dec->sps[1].max_num_ref_frames, cap), 1) ||
-		(unavail_frames(dec) | depended_frames(dec)) & dec->base_views & ~base_views) && new_sequence(dec))
-		return ENOBUFS;
-	dec->base_views &= UINT64_MAX >> enable_mvc * 32; // new_sequence may have reset it
-	cap = ~dec->base_views ? 8 : 16;
-	dec->max_num_ref_frames[0] = mins(dec->sps[0].max_num_ref_frames, cap);
-	dec->max_num_ref_frames[1] = mins(dec->sps[1].max_num_ref_frames, cap);
-	return 0;
-}
-
-
-
-int ADD_VARIANT(parse_end_of_sequence)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
-	int ret = EBADMSG;
-	if (bytes_to_end(&dec->gb) == 0) {
-		if (new_sequence(dec))
-			return ENOBUFS;
-		ret = 0;
-	}
-	return print_dec(dec, "  decode_NAL_result: %s\n", ret);
-}
 
 #if VARIANT == LOGS
-	int ignore_NAL_log(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
-		return print_dec(dec, "  decode_NAL_result: %s\n", 0);
+	static void log_dpb(Edge264Decoder *dec) {
+		uint64_t short_term_frames = dec->au.next_short_term_frames;
+		uint64_t long_term_frames = dec->au.next_long_term_frames;
+		uint64_t outputable_frames = dec->to_get_frames & ~dec->output_frames;
+		int has_mvc = dpb_frames(dec, 1) != 0;
+		log_dec(dec, "  DecodedPictureBuffer:\n");
+		for (int v = 0; v < 2; v++) {
+			for (uint64_t o = dpb_frames(dec, v); o; o &= o - 1) {
+				int i = __builtin_ctzll(o);
+				uint64_t bit = 1ull << i;
+				log_dec(dec, "  - {id: %u", dec->FrameIds[i]);
+				if ((short_term_frames | long_term_frames) & bit)
+					log_dec(dec, ~long_term_frames & bit ? ", sref: %u" : ~short_term_frames & bit ? ", lref: %u" : ", nref: %u", short_term_frames & bit ? dec->FrameNums[i] : dec->au.next_LongTermFrameIdx[i]);
+				if (outputable_frames & bit)
+					log_dec(dec, ", poc: %d", mins(dec->FieldOrderCnt[i][0], dec->FieldOrderCnt[i][1]));
+				if (has_mvc)
+					log_dec(dec, ", view: %u", v);
+				log_dec(dec, "}\n");
+			}
+		}
 	}
-	int unsup_NAL_log(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
-		return print_dec(dec, "  decode_NAL_result: %s\n", ENOTSUP);
-	}
+#else
+	#define log_dpb(dec)
 #endif
 
 
@@ -826,154 +565,345 @@ void *ADD_VARIANT(worker_loop)(void *arg) {
 
 
 
-/**
- * Updates the reference flags by adaptive memory control or sliding window
- * marking process (8.2.5).
- */
-static void parse_dec_ref_pic_marking(Edge264Decoder *dec, Edge264SeqParameterSet *sps, int currPic)
-{
-	static const char * const mmco_names[6] = {
-		"  - {mmco: 1, sref: %u} # dereference\n",
-		"  - {mmco: 2, lref: %2$u} # dereference\n",
-		"  - {mmco: 3, sref: %u, lref: %u} # convert\n",
-		"  - {mmco: 4, lref: %2$d} # dereference on and above\n",
-		"  - {mmco: 5} # dereference all\n",
-		"  - {mmco: 6, lref: %2$u} # convert current\n"};
-	
-	// ignoring no_output_of_prior_pics_flag permits tricks to improve latency
-	int view_id = ~dec->base_views >> currPic & 1;
+static int insert_missing_view(Edge264Decoder *dec, int view_id, uint64_t reserved) {
+	int ret;
 	uint64_t side = dec->base_views ^ -view_id;
-	if (dec->IdrPicFlag) {
-		int no_output_of_prior_pics_flag = get_u1(&dec->gb);
-		int long_term_flag = get_u1(&dec->gb);
-		dec->next_short_term_frames = (dec->next_short_term_frames & ~side) | (uint64_t)(long_term_flag ^ 1) << currPic;
-		dec->next_long_term_frames = (dec->next_long_term_frames & ~side) | (uint64_t)long_term_flag << currPic;
-		dec->next_LongTermFrameIdx[currPic] = 0;
-		log_dec(dec, "  no_output_of_prior_pics_flag: %d\n"
-			"  long_term_reference_flag: %d\n",
-			no_output_of_prior_pics_flag, long_term_flag);
-		return;
+	if (!(side & ~unavail_frames(dec) & ~reserved))
+		return ENOBUFS; // exit here if we must wait for get_frame to consume and return a frame slot
+	uint64_t avail;
+	while (!(avail = side & ~unavail_frames(dec) & ~depended_frames(dec) & ~reserved))
+		pthread_cond_wait(&dec->task_complete, &dec->lock);
+	int pic = __builtin_ctzll(avail);
+	if ((ret = alloc_frame(dec, pic)))
+		return ret;
+	int src = -1, highest = INT_MIN;
+	for (uint64_t r = (dec->prev_short_term_frames | dec->prev_long_term_frames) & side; r; r &= r - 1) {
+		int ref = __builtin_ctzll(r);
+		if (dec->FrameNums[ref] > highest && dec->next_deblock_addr[ref] == INT_MAX)
+			highest = dec->FrameNums[src = ref];
 	}
-	
-	// 8.2.5.4 - Adaptive memory control marking process.
-	uint64_t short_term_frames = dec->next_short_term_frames & side;
-	uint64_t long_term_frames = dec->next_long_term_frames & side;
-	int long_term_frame = 0;
-	if (get_u1(&dec->gb)) {
-		log_dec(dec, "  memory_management_control_operations:\n");
-		int memory_management_control_operation;
-		int i = 32;
-		while ((memory_management_control_operation = get_ue16(&dec->gb, 6)) != 0 && i-- > 0) {
-			int target = currPic, FrameNum = 0, long_term_frame_idx = 0;
-			if (10 & 1 << memory_management_control_operation) { // 1 or 3
-				// target and dereference a given short-term or non-existing frame
-				FrameNum = dec->FrameNums[currPic] - 1 - get_ue32(&dec->gb, (1 << sps->log2_max_frame_num) - 1);
-				for (uint64_t r = short_term_frames; r; r &= r - 1) {
-					int j = __builtin_ctzll(r);
-					if (dec->FrameNums[j] == FrameNum) {
-						target = j;
-						short_term_frames ^= 1ull << j;
-						long_term_frames &= ~(1ull << j);
-					}
-				}
-			}
-			if (92 & 1 << memory_management_control_operation) { // 2 or 3 or 4 or 6
-				long_term_frame_idx = get_ue16(&dec->gb, maxs(sps->max_num_ref_frames - (memory_management_control_operation != 4), 0));
-				int up = (memory_management_control_operation == 4) ? INT_MAX : long_term_frame_idx;
-				// dereference one or many long-term frames
-				for (uint64_t r = long_term_frames & ~short_term_frames; r; r &= r - 1) {
-					int j = __builtin_ctzll(r);
-					if (dec->next_LongTermFrameIdx[j] >= long_term_frame_idx && dec->next_LongTermFrameIdx[j] <= up)
-						long_term_frames ^= 1ull << j;
-				}
-				if (72 & 1 << memory_management_control_operation) { // 3 or 6
-					dec->next_LongTermFrameIdx[target] = long_term_frame_idx;
-					if (memory_management_control_operation == 6)
-						long_term_frame = 1;
-					else if (target != currPic)
-						long_term_frames |= 1ull << target;
-				}
-			}
-			if (memory_management_control_operation == 5) { // dereference all frames
-				short_term_frames = long_term_frames = 0;
-				dec->next_LongTermFrameIdx[currPic] = 0;
-				dec->is_mmco5_frame = 1; // will reset FrameNum and POC after decoding
-				bump_prior_frames(dec);
-			}
-			log_dec(dec, mmco_names[memory_management_control_operation - 1],
-				FrameNum, long_term_frame_idx);
-		}
+	Edge264Macroblock *m = dec->mb_buffers[pic];
+	int mbs = (dec->sps[0].pic_width_in_mbs + 1) * dec->sps[0].pic_height_in_mbs - 1;
+	if (src >= 0) {
+		memcpy(dec->samples_buffers[pic], dec->samples_buffers[src], dec->plane_size_Y + dec->plane_size_C);
+		memcpy(m, dec->mb_buffers[src], sizeof(*m) * mbs);
+	} else {
+		memset(dec->samples_buffers[pic], 128, dec->plane_size_Y + dec->plane_size_C);
+		for (int j = 0; j < mbs; j++)
+			m[j] = unavail_mb;
 	}
-	
-	// 8.2.5.3 - Sliding window marking process and fallback on non-conforming streams
-	short_term_frames |= (uint64_t)(long_term_frame ^ 1) << currPic;
-	long_term_frames |= (uint64_t)long_term_frame << currPic;
-	if (__builtin_popcountll(short_term_frames | long_term_frames) > maxs(dec->max_num_ref_frames[view_id], 1)) {
-		// discard oldest short-term/non-existing, or curr if short-term (may have same FrameNum as other), or lowest LongTermFrameIdx including curr
-		int unref = currPic, lowest = INT_MAX;
-		for (uint64_t r = short_term_frames & ~(1ull << currPic); r != 0; r &= r - 1) {
-			int i = __builtin_ctzll(r);
-			if (lowest > dec->FrameNums[i])
-				lowest = dec->FrameNums[unref = i];
-		}
-		if (long_term_frame && lowest == INT_MAX) {
-			for (uint64_t r = long_term_frames; r != 0; r &= r - 1) {
-				int i = __builtin_ctzll(r);
-				if (lowest > dec->next_LongTermFrameIdx[i])
-					lowest = dec->next_LongTermFrameIdx[unref = i];
-			}
-		}
-		short_term_frames &= ~(1ull << unref);
-		long_term_frames &= ~(1ull << unref);
+	int flip = src >= 0 ? dec->frame_flip_bits >> src & 1 : 0;
+	dec->frame_flip_bits = (dec->frame_flip_bits & ~(1ull << pic)) | (uint64_t)flip << pic;
+	dec->erroneous_frames |= 1ull << pic;
+	dec->to_get_frames |= 1ull << pic;
+	dec->FrameIds[pic] = ++dec->prevFrameId;
+	dec->FrameNums[pic] = dec->PrevRefFrameNum[view_id];
+	dec->remaining_mbs[pic] = 0;
+	dec->next_deblock_addr[pic] = INT_MAX;
+	dec->FieldOrderCnt[pic][0] = dec->frame_top_poc;
+	dec->FieldOrderCnt[pic][1] = dec->frame_bottom_poc;
+	dec->au.currPic[view_id] = pic;
+	dec->au.next_short_term_frames = (dec->au.next_short_term_frames & ~side) | (dec->prev_short_term_frames & side);
+	dec->au.next_long_term_frames = (dec->au.next_long_term_frames & ~side) | (dec->prev_long_term_frames & side);
+	for (uint64_t r = dec->prev_long_term_frames & side; r; r &= r - 1) {
+		int i = __builtin_ctzll(r);
+		dec->au.next_LongTermFrameIdx[i] = dec->prev_LongTermFrameIdx[i];
 	}
-	dec->next_short_term_frames = (dec->next_short_term_frames & ~side) | short_term_frames;
-	dec->next_long_term_frames = (dec->next_long_term_frames & ~side) | long_term_frames;
+	bump_extra_frames(dec, view_id, 0);
+	return 0;
 }
 
 
 
 /**
- * Parses coefficients for weighted sample prediction (7.4.3.2 and 8.4.2.3).
+ * On a frame_num gap (8.2.5.2), dereference past frames for non-existing
+ * frames, and fill free slots with scratch FrameNums, FieldOrderCnt and
+ * FrameIds for reference lists and logs. Returns 1 on lack of free slots.
  */
-static void parse_pred_weight_table(Edge264Decoder *dec, Edge264SeqParameterSet *sps, Edge264Task *t)
-{
-	// further tests will depend only on weighted_bipred_idc
-	if (t->slice_type == 0)
-		t->pps.weighted_bipred_idc = t->pps.weighted_pred_flag;
-	
-	// parse explicit weights/offsets
-	if (t->pps.weighted_bipred_idc == 1) {
-		t->luma_log2_weight_denom = get_ue16(&dec->gb, 7);
-		if (sps->ChromaArrayType != 0)
-			t->chroma_log2_weight_denom = get_ue16(&dec->gb, 7);
-		for (int l = 0; l <= t->slice_type; l++) {
-			log_dec(dec, "  explicit_weights_l%u:\n", l);
-			for (int i = l * 32; i < l * 32 + t->pps.num_ref_idx_active[l]; i++) {
-				if (get_u1(&dec->gb)) {
-					t->explicit_weights[0][i] = get_se16(&dec->gb, -128, 127);
-					t->explicit_offsets[0][i] = get_se16(&dec->gb, -128, 127);
-				} else {
-					t->explicit_weights[0][i] = 1 << t->luma_log2_weight_denom;
-					t->explicit_offsets[0][i] = 0;
-				}
-				if (sps->ChromaArrayType != 0 && get_u1(&dec->gb)) {
-					t->explicit_weights[1][i] = get_se16(&dec->gb, -128, 127);
-					t->explicit_offsets[1][i] = get_se16(&dec->gb, -128, 127);
-					t->explicit_weights[2][i] = get_se16(&dec->gb, -128, 127);
-					t->explicit_offsets[2][i] = get_se16(&dec->gb, -128, 127);
-				} else {
-					t->explicit_weights[1][i] = 1 << t->chroma_log2_weight_denom;
-					t->explicit_offsets[1][i] = 0;
-					t->explicit_weights[2][i] = 1 << t->chroma_log2_weight_denom;
-					t->explicit_offsets[2][i] = 0;
-				}
-				log_dec(dec, sps->ChromaArrayType ? "  - {Y: \"*%d>>%u+%d\", Cb: \"*%d>>%u+%d\", Cr: \"*%d>>%u+%d\"}\n" : "  - {Y: \"*%d>>%u+%d\"}\n",
-					t->explicit_weights[0][i], t->luma_log2_weight_denom, t->explicit_offsets[0][i],
-					t->explicit_weights[1][i], t->chroma_log2_weight_denom, t->explicit_offsets[1][i],
-					t->explicit_weights[2][i], t->chroma_log2_weight_denom, t->explicit_offsets[2][i]);
-			}
+static int reserve_gap_frames(Edge264Decoder *dec, Edge264SeqParameterSet *sps, Edge264AccessUnit *au, int gap) {
+	uint64_t side = dec->base_views ^ -au->view_id;
+	int sref_slots = maxs(maxs(dec->max_num_ref_frames[au->view_id], 1) - __builtin_popcountll(au->next_long_term_frames & ~au->next_short_term_frames & side), 0);
+	int non_existing = mins(gap, sref_slots);
+	for (int num_srefs = non_existing + __builtin_popcountll(au->next_short_term_frames & side); num_srefs > sref_slots; num_srefs--) {
+		int unref = 0, lowest = INT_MAX;
+		for (uint64_t r = au->next_short_term_frames & side; r; r &= r - 1) {
+			int i = __builtin_ctzll(r);
+			if (dec->FrameNums[i] < lowest)
+				lowest = dec->FrameNums[unref = i];
 		}
+		au->local_gap_unrefs |= 1ull << unref;
+		au->next_short_term_frames &= ~au->local_gap_unrefs;
+		au->next_long_term_frames &= ~au->local_gap_unrefs;
 	}
+	uint64_t avail = side & ~unavail_frames(dec) & ~depended_frames(dec) & ~(1ull << au->currPic[au->view_id]);
+	unsigned FrameId = dec->prevFrameId + (~dec->base_views && au->currPic[au->view_id ^ 1] < 0 && (dec->au.currPic[0] < 0) != (dec->au.currPic[1] < 0));
+	for (unsigned UnusedShortTermFrameNum = au->local_FrameNum - non_existing; UnusedShortTermFrameNum < au->local_FrameNum && avail; UnusedShortTermFrameNum++, avail &= avail - 1) {
+		int i = __builtin_ctzll(avail);
+		au->local_gap_pics |= 1ull << i;
+		dec->FrameNums[i] = UnusedShortTermFrameNum;
+		dec->FrameIds[i] = ++FrameId;
+		int PicOrderCnt = 0;
+		if (sps->pic_order_cnt_type == 2) {
+			PicOrderCnt = UnusedShortTermFrameNum * 2;
+		} else if (sps->num_ref_frames_in_pic_order_cnt_cycle > 0 && UnusedShortTermFrameNum > 0) {
+			PicOrderCnt = ((UnusedShortTermFrameNum - 1) / sps->num_ref_frames_in_pic_order_cnt_cycle) *
+				sps->PicOrderCntDeltas[sps->num_ref_frames_in_pic_order_cnt_cycle - 1] +
+				sps->PicOrderCntDeltas[(UnusedShortTermFrameNum - 1) % sps->num_ref_frames_in_pic_order_cnt_cycle];
+		}
+		dec->FieldOrderCnt[i][0] = au->local_TopFieldOrderCnt - (int32_t)au->local_TopFieldOrderCnt + PicOrderCnt; // in the GOP of the current picture
+		dec->FieldOrderCnt[i][1] = dec->FieldOrderCnt[i][0] + sps->offset_for_top_to_bottom_field;
+	}
+	au->next_short_term_frames |= au->local_gap_pics;
+	au->next_long_term_frames |= au->local_gap_pics;
+	return __builtin_popcountll(au->local_gap_pics) < non_existing;
+}
+
+
+
+/**
+ * Inserts the non-existing frames reserved by reserve_gap_frames, after the end
+ * of the access unit, copying the last complete reference or gray (8.2.5.2).
+ */
+static void insert_gap_frames(Edge264Decoder *dec, Edge264SeqParameterSet *sps, const Edge264AccessUnit *au) {
+	uint64_t side = dec->base_views ^ -au->view_id;
+	int src = -1, highest = INT_MIN;
+	for (uint64_t r = (dec->prev_short_term_frames | dec->prev_long_term_frames) & side; r; r &= r - 1) {
+		int i = __builtin_ctzll(r);
+		if (dec->FrameNums[i] > highest && dec->next_deblock_addr[i] == INT_MAX)
+			highest = dec->FrameNums[src = i];
+	}
+	dec->prev_short_term_frames &= ~au->local_gap_unrefs;
+	dec->prev_long_term_frames &= ~au->local_gap_unrefs;
+	dec->au.next_short_term_frames &= ~au->local_gap_unrefs;
+	dec->au.next_long_term_frames &= ~au->local_gap_unrefs;
+	bump_extra_frames(dec, au->view_id, __builtin_popcountll(au->local_gap_pics));
+	assert(__builtin_popcountll(au->local_gap_pics | dpb_frames(dec, au->view_id)) <= sps->max_dec_frame_buffering);
+	int mbs = (sps->pic_width_in_mbs + 1) * sps->pic_height_in_mbs - 1;
+	for (uint64_t o = au->local_gap_pics; o; o &= o - 1) {
+		int i = __builtin_ctzll(o);
+		Edge264Macroblock *m = dec->mb_buffers[i];
+		if (src >= 0) {
+			memcpy(dec->samples_buffers[i], dec->samples_buffers[src], dec->plane_size_Y + dec->plane_size_C);
+			memcpy(m, dec->mb_buffers[src], sizeof(*m) * mbs);
+		} else {
+			memset(dec->samples_buffers[i], 128, dec->plane_size_Y + dec->plane_size_C);
+			for (int j = 0; j < mbs; j++)
+				m[j] = unavail_mb;
+		}
+		int flip = src >= 0 ? dec->frame_flip_bits >> src & 1 : 0;
+		dec->frame_flip_bits = (dec->frame_flip_bits & ~(1ull << i)) | (uint64_t)flip << i;
+		dec->erroneous_frames |= 1ull << i;
+		dec->FrameIds[i] = ++dec->prevFrameId;
+		dec->remaining_mbs[i] = 0;
+		dec->next_deblock_addr[i] = INT_MAX;
+	}
+	dec->prev_short_term_frames |= au->local_gap_pics;
+	dec->prev_long_term_frames |= au->local_gap_pics;
+	dec->PrevRefFrameNum[au->view_id] = au->local_FrameNum - 1; // even if no frame was inserted
+}
+
+
+
+/**
+ * An access unit ends when a slice of the next one is detected as per 7.4.1.2.4:
+ * _ frame_num differs (FrameNums holds the value unaffected by mmco5)
+ * _ pic_parameter_set_id differs
+ * _ nal_ref_idc differs
+ * _ pic_order_cnt_type=0 and pic_order_cnt_lsb or delta_pic_order_cnt_bottom differs
+ * _ pic_order_cnt_type=1 and delta_pic_order_cnt[0] or [1] differs
+ * _ idr_pic_id differs (useful on streams of IDRs), with -1 when IdrPicFlag=0
+ * _ view_id differs
+ * Views may come in any order inside an access unit, but each view must finish
+ * before starting the other.
+ */
+static int end_access_unit(Edge264Decoder *dec, uint64_t reserved) {
+	int ret;
+	if (dec->frame_top_poc == INT64_MIN)
+		return 0;
+	
+	// complete both open views
+	for (int view_id = 0; view_id < 2; view_id++) {
+		int pic = dec->au.currPic[view_id];
+		if (pic < 0) {
+			if ((ret = insert_missing_view(dec, view_id, reserved)))
+				return ret;
+			continue;
+		}
+		// FIXME conceal with threads
+		if (dec->next_deblock_addr[pic] != INT_MAX && dec->n_threads == 0)
+			recover_frame(dec, pic);
+		if (dec->au.is_curr_ref[view_id]) {
+			dec->PrevRefFrameNum[view_id] = dec->FrameNums[pic];
+			dec->prevPicOrderCnt[view_id] = (int32_t)dec->FieldOrderCnt[pic][0];
+		}
+		if (!~dec->base_views) break;
+	}
+	
+	// mmco5 in any view applies to all views, since G.8.1 requires them to keep equal POCs
+	if (dec->au.is_mmco5_frame) {
+		dec->poc_msb++;
+		for (int view_id = 0; view_id < 2; view_id++) {
+			int pic = dec->au.currPic[view_id];
+			int TopFieldOrderCnt = dec->FieldOrderCnt[pic][0];
+			int BottomFieldOrderCnt = dec->FieldOrderCnt[pic][1];
+			int tempPicOrderCnt = mins(TopFieldOrderCnt, BottomFieldOrderCnt);
+			dec->FieldOrderCnt[pic][0] = ((int64_t)dec->poc_msb << 32) + TopFieldOrderCnt - tempPicOrderCnt;
+			dec->FieldOrderCnt[pic][1] = ((int64_t)dec->poc_msb << 32) + BottomFieldOrderCnt - tempPicOrderCnt;
+			dec->FrameNums[pic] = 0;
+			if ((dec->au.next_short_term_frames | dec->au.next_long_term_frames) >> pic & 1) {
+				dec->PrevRefFrameNum[view_id] = 0;
+				dec->prevPicOrderCnt[view_id] = (unsigned)TopFieldOrderCnt - tempPicOrderCnt;
+			}
+			if (!~dec->base_views) break;
+		}
+		uint64_t keep = 1ull << dec->au.currPic[0] | (dec->au.currPic[1] >= 0 ? 1ull << dec->au.currPic[1] : 0); // both sides cover all slots
+		dec->au.next_short_term_frames &= keep;
+		dec->au.next_long_term_frames &= keep;
+	}
+	dec->prev_short_term_frames = dec->au.next_short_term_frames;
+	dec->prev_long_term_frames = dec->au.next_long_term_frames;
+	memcpy(dec->prev_LongTermFrameIdx, dec->au.next_LongTermFrameIdx, sizeof(dec->prev_LongTermFrameIdx));
+	dec->au.currPic[0] = dec->au.currPic[1] = -1;
+	dec->au.is_idr_frame = dec->au.is_mmco5_frame = 0;
+	dec->au.inter_view_ref = 1;
+	dec->frame_top_poc = dec->frame_bottom_poc = INT64_MIN;
+	return 0;
+}
+
+
+
+static int new_sequence(Edge264Decoder *dec) {
+	int ret = end_access_unit(dec, 0);
+	if (ret)
+		return ret;
+	// bump all frames, returning ENOBUFS until they are consumed
+	dec->output_frames |= dec->to_get_frames;
+	// FIXME interrupt all threads then wait until they are back to wait
+	while (dec->busy_tasks)
+		pthread_cond_wait(&dec->task_complete, &dec->lock);
+	if (dec->to_get_frames | dec->output_frames)
+		return ENOBUFS;
+	memset((void *)dec + offsetof(Edge264Decoder, hH), 0, sizeof(*dec) - offsetof(Edge264Decoder, hH));
+	dec->poc_msb++;
+	dec->au.currPic[0] = dec->au.currPic[1] = -1;
+	dec->PrevRefFrameNum[0] = dec->PrevRefFrameNum[1] = -1;
+	dec->max_num_ref_frames[0] = dec->sps[0].max_num_ref_frames;
+	dec->max_num_ref_frames[1] = dec->sps[1].max_num_ref_frames;
+	dec->base_views = UINT64_MAX;
+	dec->au.inter_view_ref = 1;
+	dec->frame_top_poc = dec->frame_bottom_poc = INT64_MIN;
+	dec->last_output_poc = INT64_MIN;
+	return 0;
+}
+
+
+
+/**
+ * Updates the max_num_ref_frames limits based on SPS/SSPS and whether MVC is
+ * enabled.
+ */
+static int update_mvc_ref_caps(Edge264Decoder *dec, int enable_mvc) {
+	uint64_t base_views = dec->base_views & UINT64_MAX >> enable_mvc * 32;
+	int cap = ~base_views ? 8 : 16;
+	uint64_t refs = dec->au.next_short_term_frames | dec->au.next_long_term_frames;
+	if ((__builtin_popcountll(refs & base_views) > maxs(mins(dec->sps[0].max_num_ref_frames, cap), 1) ||
+		__builtin_popcountll(refs & ~base_views) > maxs(mins(dec->sps[1].max_num_ref_frames, cap), 1) ||
+		(unavail_frames(dec) | depended_frames(dec)) & dec->base_views & ~base_views) && new_sequence(dec))
+		return ENOBUFS;
+	dec->base_views &= UINT64_MAX >> enable_mvc * 32; // new_sequence may have reset it
+	cap = ~dec->base_views ? 8 : 16;
+	dec->max_num_ref_frames[0] = mins(dec->sps[0].max_num_ref_frames, cap);
+	dec->max_num_ref_frames[1] = mins(dec->sps[1].max_num_ref_frames, cap);
+	return 0;
+}
+
+
+
+/**
+ * In rare cases with missing views, AUDs are the only way to tell two
+ * consecutive IDRs apart.
+ */
+int ADD_VARIANT(parse_access_unit_delimiter)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
+	int ret = end_access_unit(dec, 0);
+	if (ret)
+		return ret;
+	#if VARIANT == LOGS
+		static const char * const primary_pic_type_names[8] =
+			{"I", "I,P", "I,P,B", "SI", "SI,SP", "I,SI", "I,SI,P,SP", "I,SI,P,SP,B"};
+		int primary_pic_type = get_uv(&dec->gb, 3);
+		log_dec(dec, "  primary_pic_type: %u # %s\n",
+			primary_pic_type, primary_pic_type_names[primary_pic_type]);
+	#endif
+	return print_dec(dec, "  decode_NAL_result: %s\n", 0);
+}
+
+
+
+int ADD_VARIANT(parse_end_of_sequence)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
+	int ret = EBADMSG;
+	if (bytes_to_end(&dec->gb) == 0) {
+		if (new_sequence(dec))
+			return ENOBUFS;
+		ret = 0;
+	}
+	return print_dec(dec, "  decode_NAL_result: %s\n", ret);
+}
+
+
+
+#if VARIANT == LOGS
+	int ignore_NAL_log(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
+		return print_dec(dec, "  decode_NAL_result: %s\n", 0);
+	}
+	int unsup_NAL_log(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
+		return print_dec(dec, "  decode_NAL_result: %s\n", ENOTSUP);
+	}
+#endif
+
+
+
+/**
+ * Compute TopFieldOrderCnt/BottomFieldOrderCnt of the current picture (8.2.1).
+ * Don't change the outer 3-branch structure.
+ */
+static void compute_poc(Edge264Decoder *dec, Edge264SeqParameterSet *sps, Edge264Task *t, Edge264AccessUnit *au, int prevPicOrderCnt) {
+	int TopFieldOrderCnt, BottomFieldOrderCnt;
+	if (sps->pic_order_cnt_type == 0) {
+		int shift = WORD_BIT - sps->log2_max_pic_order_cnt_lsb;
+		prevPicOrderCnt = dec->IdrPicFlag ? 0 : prevPicOrderCnt;
+		int inc = ((int)(((unsigned)au->pic_order_cnt_lsb - prevPicOrderCnt - 1) << shift) >> shift) + 1;
+		TopFieldOrderCnt = (unsigned)prevPicOrderCnt + inc;
+		BottomFieldOrderCnt = (unsigned)TopFieldOrderCnt + au->delta_pic_order_cnt_bottom;
+		log_dec(dec, "  pic_order_cnt: {type: 0, bits: %u, absolute: %d",
+			sps->log2_max_pic_order_cnt_lsb, TopFieldOrderCnt);
+		if (t->pps.bottom_field_pic_order_in_frame_present_flag && !t->field_pic_flag)
+			log_dec(dec, ", bottom: %d", BottomFieldOrderCnt);
+		log_dec(dec, "}\n");
+	} else if (sps->pic_order_cnt_type == 1) {
+		log_dec(dec, "  pic_order_cnt: {type: 1");
+		if (!sps->delta_pic_order_always_zero_flag) {
+			log_dec(dec, ", delta0: %d", au->delta_pic_order_cnt0);
+			if (t->pps.bottom_field_pic_order_in_frame_present_flag && !t->field_pic_flag)
+				log_dec(dec, ", delta1: %d", au->delta_pic_order_cnt1);
+		}
+		int absFrameNum = (sps->num_ref_frames_in_pic_order_cnt_cycle > 0) ? au->local_FrameNum : 0;
+		absFrameNum -= (dec->nal_ref_idc == 0 && absFrameNum > 0);
+		TopFieldOrderCnt = (unsigned)au->delta_pic_order_cnt0 + (dec->nal_ref_idc ? 0 : sps->offset_for_non_ref_pic);
+		if (absFrameNum > 0) {
+			TopFieldOrderCnt += (unsigned)((absFrameNum - 1) / sps->num_ref_frames_in_pic_order_cnt_cycle) *
+				sps->PicOrderCntDeltas[sps->num_ref_frames_in_pic_order_cnt_cycle - 1] +
+				sps->PicOrderCntDeltas[(absFrameNum - 1) % sps->num_ref_frames_in_pic_order_cnt_cycle];
+		}
+		BottomFieldOrderCnt = (unsigned)TopFieldOrderCnt + sps->offset_for_top_to_bottom_field + au->delta_pic_order_cnt1;
+		log_dec(dec, (TopFieldOrderCnt == BottomFieldOrderCnt) ?
+			", absolute: %d}\n" : ", absolute: %d, bottom: %d}\n",
+			TopFieldOrderCnt, BottomFieldOrderCnt);
+	} else {
+		TopFieldOrderCnt = BottomFieldOrderCnt = (unsigned)au->local_FrameNum * 2 + (dec->nal_ref_idc != 0) - 1;
+		log_dec(dec, "  pic_order_cnt: {type: 2, absolute: %d}\n", TopFieldOrderCnt);
+	}
+	au->local_TopFieldOrderCnt = ((int64_t)dec->poc_msb << 32) + TopFieldOrderCnt;
+	au->local_BottomFieldOrderCnt = ((int64_t)dec->poc_msb << 32) + BottomFieldOrderCnt;
 }
 
 
@@ -985,28 +915,36 @@ static void parse_pred_weight_table(Edge264Decoder *dec, Edge264SeqParameterSet 
  * single function to foster compactness and maintenance. Performance is not
  * crucial here. Returns the number of references in the initial lists.
  */
-static int parse_ref_pic_list_modification(Edge264Decoder *dec, Edge264SeqParameterSet *sps, Edge264Task *t, int currPic, int64_t PicOrderCnt)
+static int parse_ref_pic_list_modification(Edge264Decoder *dec, Edge264SeqParameterSet *sps, Edge264Task *t, Edge264AccessUnit *au)
 {
 	// initial sort on FrameNum for P, on PicOrderCnt for B
-	int view_id = ~dec->base_views >> currPic & 1;
+	int view_id = au->view_id;
 	uint64_t side = dec->base_views ^ -view_id;
 	int count[3] = {0, 0, 0}; // number of refs before/after/long
 	int size = 0;
 	if (!dec->IdrPicFlag) {
 		uint64_t refs = (t->slice_type != 0 && sps->pic_order_cnt_type == 0) ?
-			(dec->next_short_term_frames ^ dec->next_long_term_frames) & side :
-			(dec->next_short_term_frames | dec->next_long_term_frames) & side;
+			(au->next_short_term_frames ^ au->next_long_term_frames) & side :
+			(au->next_short_term_frames | au->next_long_term_frames) & side;
 		for (unsigned next = 0; refs; refs ^= 1ull << next) {
 			int best = INT_MAX;
 			for (uint64_t r = refs; r; r &= r - 1) {
 				int i = __builtin_ctzll(r);
-				int64_t diff = (t->slice_type == 0)
-					? dec->FrameNums[i] - dec->FrameNums[currPic]
-					: dec->FieldOrderCnt[i][0] - PicOrderCnt;
+				int64_t diff;
+				if (i == au->local_mmco5Pic) { // rebased by end_access_unit at commit
+					int TopFieldOrderCnt = dec->FieldOrderCnt[i][0];
+					int BottomFieldOrderCnt = dec->FieldOrderCnt[i][1];
+					diff = (t->slice_type == 0) ? -au->local_FrameNum :
+						((int64_t)(dec->poc_msb + 1) << 32) + TopFieldOrderCnt - mins(TopFieldOrderCnt, BottomFieldOrderCnt) - au->local_TopFieldOrderCnt;
+				} else {
+					diff = (t->slice_type == 0)
+						? dec->FrameNums[i] - au->local_FrameNum
+						: dec->FieldOrderCnt[i][0] - au->local_TopFieldOrderCnt;
+				}
 				diff = minll(maxll(diff, -65535), 32767);
 				int ShortTermNum = (diff <= 0) ? -diff : 0x10000 + diff;
-				int LongTermNum = dec->prev_LongTermFrameIdx[i] + 0x20000;
-				int v = (dec->next_short_term_frames & 1ull << i) ? ShortTermNum : LongTermNum;
+				int LongTermNum = au->next_LongTermFrameIdx[i] + 0x20000;
+				int v = (au->next_short_term_frames & 1ull << i) ? ShortTermNum : LongTermNum;
 				if (v < best)
 					best = v, next = i;
 			}
@@ -1067,15 +1005,15 @@ static int parse_ref_pic_list_modification(Edge264Decoder *dec, Edge264SeqParame
 	}
 	
 	// append the inter-view ref after the temporal lists are complete (G.8.2)
-	if (dec->nal_unit_type == 20 && dec->inter_view_ref && dec->currPic[0] >= 0) {
-		t->RefPicList[0][size] = t->RefPicList[1][size] = dec->currPic[0];
+	if (dec->nal_unit_type == 20 && au->inter_view_ref && au->currPic[0] >= 0) {
+		t->RefPicList[0][size] = t->RefPicList[1][size] = au->currPic[0];
 		size++;
 	}
 	
 	i8x16 fallback = set8(t->RefPicList[0][0]); // closest reference
 	// parse the ref_pic_list_modification() header
 	for (int l = 0; l <= t->slice_type; l++) {
-		unsigned picNumLX = (t->field_pic_flag) ? dec->FrameNums[currPic] * 2 + 1 : dec->FrameNums[currPic];
+		unsigned picNumLX = (t->field_pic_flag) ? au->local_FrameNum * 2 + 1 : au->local_FrameNum;
 		if (get_u1(&dec->gb)) { // ref_pic_list_modification_flag
 			log_dec(dec, "  ref_pic_list_modifications_l%u: [", l);
 			for (int refIdx = 0, modification_of_pic_nums_idc; (modification_of_pic_nums_idc = get_ue16(&dec->gb, dec->nal_unit_type == 20 ? 5 : 3)) != 3 && refIdx < 32; refIdx++) {
@@ -1083,21 +1021,21 @@ static int parse_ref_pic_list_modification(Edge264Decoder *dec, Edge264SeqParame
 				log_dec(dec, "[\"%s\",%+d],",
 					modification_of_pic_nums_idc < 2 ? "sref" : modification_of_pic_nums_idc == 2 ? "lref" : "view",
 					modification_of_pic_nums_idc % 4 == 0 ? -num - 1 : num + (modification_of_pic_nums_idc != 2));
-				int pic = dec->nal_unit_type == 20 ? dec->currPic[0] : -1; // inter-view ref for idc 4 and 5, -1 (fallback) on empty masks of base views
+				int pic = dec->nal_unit_type == 20 ? au->currPic[0] : -1; // inter-view ref for idc 4 and 5, -1 (fallback) on empty masks of base views
 				if (modification_of_pic_nums_idc < 2) {
 					picNumLX = (modification_of_pic_nums_idc == 0) ? picNumLX - (num + 1) : picNumLX + (num + 1);
 					unsigned MaskFrameNum = (1 << sps->log2_max_frame_num) - 1;
 					// iterate on short-term and non-existing frames
-					for (uint64_t r = dec->next_short_term_frames & side; r; r &= r - 1) {
+					for (uint64_t r = au->next_short_term_frames & side; r; r &= r - 1) {
 						pic = __builtin_ctzll(r);
-						if (!((dec->FrameNums[pic] ^ picNumLX) & MaskFrameNum))
+						if (!(((pic == au->local_mmco5Pic ? 0 : dec->FrameNums[pic]) ^ picNumLX) & MaskFrameNum))
 							break;
 					}
 				} else if (modification_of_pic_nums_idc == 2) {
 					// iterate on long-term frames only
-					for (uint64_t r = dec->next_long_term_frames & ~dec->next_short_term_frames & side; r; r &= r - 1) {
+					for (uint64_t r = au->next_long_term_frames & ~au->next_short_term_frames & side; r; r &= r - 1) {
 						pic = __builtin_ctzll(r);
-						if (dec->prev_LongTermFrameIdx[pic] == num)
+						if (au->next_LongTermFrameIdx[pic] == num)
 							break;
 					}
 				}
@@ -1128,6 +1066,159 @@ static int parse_ref_pic_list_modification(Edge264Decoder *dec, Edge264SeqParame
 		log_dec(dec, "]]\n");
 	#endif
 	return size;
+}
+
+
+
+/**
+ * Parses coefficients for weighted sample prediction (7.4.3.2 and 8.4.2.3).
+ */
+static void parse_pred_weight_table(Edge264Decoder *dec, Edge264SeqParameterSet *sps, Edge264Task *t)
+{
+	// further tests will depend only on weighted_bipred_idc
+	if (t->slice_type == 0)
+		t->pps.weighted_bipred_idc = t->pps.weighted_pred_flag;
+	
+	// parse explicit weights/offsets
+	if (t->pps.weighted_bipred_idc == 1) {
+		t->luma_log2_weight_denom = get_ue16(&dec->gb, 7);
+		if (sps->ChromaArrayType != 0)
+			t->chroma_log2_weight_denom = get_ue16(&dec->gb, 7);
+		for (int l = 0; l <= t->slice_type; l++) {
+			log_dec(dec, "  explicit_weights_l%u:\n", l);
+			for (int i = l * 32; i < l * 32 + t->pps.num_ref_idx_active[l]; i++) {
+				if (get_u1(&dec->gb)) {
+					t->explicit_weights[0][i] = get_se16(&dec->gb, -128, 127);
+					t->explicit_offsets[0][i] = get_se16(&dec->gb, -128, 127);
+				} else {
+					t->explicit_weights[0][i] = 1 << t->luma_log2_weight_denom;
+					t->explicit_offsets[0][i] = 0;
+				}
+				if (sps->ChromaArrayType != 0 && get_u1(&dec->gb)) {
+					t->explicit_weights[1][i] = get_se16(&dec->gb, -128, 127);
+					t->explicit_offsets[1][i] = get_se16(&dec->gb, -128, 127);
+					t->explicit_weights[2][i] = get_se16(&dec->gb, -128, 127);
+					t->explicit_offsets[2][i] = get_se16(&dec->gb, -128, 127);
+				} else {
+					t->explicit_weights[1][i] = 1 << t->chroma_log2_weight_denom;
+					t->explicit_offsets[1][i] = 0;
+					t->explicit_weights[2][i] = 1 << t->chroma_log2_weight_denom;
+					t->explicit_offsets[2][i] = 0;
+				}
+				log_dec(dec, sps->ChromaArrayType ? "  - {Y: \"*%d>>%u+%d\", Cb: \"*%d>>%u+%d\", Cr: \"*%d>>%u+%d\"}\n" : "  - {Y: \"*%d>>%u+%d\"}\n",
+					t->explicit_weights[0][i], t->luma_log2_weight_denom, t->explicit_offsets[0][i],
+					t->explicit_weights[1][i], t->chroma_log2_weight_denom, t->explicit_offsets[1][i],
+					t->explicit_weights[2][i], t->chroma_log2_weight_denom, t->explicit_offsets[2][i]);
+			}
+		}
+	}
+}
+
+
+
+/**
+ * Updates the reference flags by adaptive memory control or sliding window
+ * marking process (8.2.5).
+ */
+static void parse_dec_ref_pic_marking(Edge264Decoder *dec, Edge264SeqParameterSet *sps, Edge264AccessUnit *au)
+{
+	static const char * const mmco_names[6] = {
+		"  - {mmco: 1, sref: %u} # dereference\n",
+		"  - {mmco: 2, lref: %2$u} # dereference\n",
+		"  - {mmco: 3, sref: %u, lref: %u} # convert\n",
+		"  - {mmco: 4, lref: %2$d} # dereference on and above\n",
+		"  - {mmco: 5} # dereference all\n",
+		"  - {mmco: 6, lref: %2$u} # convert current\n"};
+	
+	// ignoring no_output_of_prior_pics_flag permits tricks to improve latency
+	int view_id = au->view_id;
+	int currPic = au->currPic[view_id];
+	uint64_t side = dec->base_views ^ -view_id;
+	if (dec->IdrPicFlag) {
+		int no_output_of_prior_pics_flag = get_u1(&dec->gb);
+		int long_term_flag = get_u1(&dec->gb);
+		au->next_short_term_frames = (au->next_short_term_frames & ~side) | (uint64_t)(long_term_flag ^ 1) << currPic;
+		au->next_long_term_frames = (au->next_long_term_frames & ~side) | (uint64_t)long_term_flag << currPic;
+		au->next_LongTermFrameIdx[currPic] = 0;
+		log_dec(dec, "  no_output_of_prior_pics_flag: %d\n"
+			"  long_term_reference_flag: %d\n",
+			no_output_of_prior_pics_flag, long_term_flag);
+		return;
+	}
+	
+	// 8.2.5.4 - Adaptive memory control marking process.
+	uint64_t short_term_frames = au->next_short_term_frames & side;
+	uint64_t long_term_frames = au->next_long_term_frames & side;
+	int long_term_frame = 0;
+	if (get_u1(&dec->gb)) {
+		log_dec(dec, "  memory_management_control_operations:\n");
+		int memory_management_control_operation;
+		int i = 32;
+		while ((memory_management_control_operation = get_ue16(&dec->gb, 6)) != 0 && i-- > 0) {
+			int target = currPic, FrameNum = 0, long_term_frame_idx = 0;
+			if (10 & 1 << memory_management_control_operation) { // 1 or 3
+				// target and dereference a given short-term or non-existing frame
+				FrameNum = au->local_FrameNum - 1 - get_ue32(&dec->gb, (1 << sps->log2_max_frame_num) - 1);
+				for (uint64_t r = short_term_frames; r; r &= r - 1) {
+					int j = __builtin_ctzll(r);
+					if ((j == au->local_mmco5Pic ? 0 : dec->FrameNums[j]) == FrameNum) {
+						target = j;
+						short_term_frames ^= 1ull << j;
+						long_term_frames &= ~(1ull << j);
+					}
+				}
+			}
+			if (92 & 1 << memory_management_control_operation) { // 2 or 3 or 4 or 6
+				long_term_frame_idx = get_ue16(&dec->gb, maxs(sps->max_num_ref_frames - (memory_management_control_operation != 4), 0));
+				int up = (memory_management_control_operation == 4) ? INT_MAX : long_term_frame_idx;
+				// dereference one or many long-term frames
+				for (uint64_t r = long_term_frames & ~short_term_frames; r; r &= r - 1) {
+					int j = __builtin_ctzll(r);
+					if (au->next_LongTermFrameIdx[j] >= long_term_frame_idx && au->next_LongTermFrameIdx[j] <= up)
+						long_term_frames ^= 1ull << j;
+				}
+				if (72 & 1 << memory_management_control_operation) { // 3 or 6
+					au->next_LongTermFrameIdx[target] = long_term_frame_idx;
+					if (memory_management_control_operation == 6)
+						long_term_frame = 1;
+					else if (target != currPic)
+						long_term_frames |= 1ull << target;
+				}
+			}
+			if (memory_management_control_operation == 5) { // dereference all frames
+				short_term_frames = long_term_frames = 0;
+				au->next_LongTermFrameIdx[currPic] = 0;
+				au->is_mmco5_frame = 1; // will reset FrameNum and POC after decoding
+			}
+			log_dec(dec, mmco_names[memory_management_control_operation - 1],
+				FrameNum, long_term_frame_idx);
+		}
+	}
+	
+	// 8.2.5.3 - Sliding window marking process and fallback on non-conforming streams
+	short_term_frames |= (uint64_t)(long_term_frame ^ 1) << currPic;
+	long_term_frames |= (uint64_t)long_term_frame << currPic;
+	if (__builtin_popcountll(short_term_frames | long_term_frames) > maxs(dec->max_num_ref_frames[view_id], 1)) {
+		// discard oldest short-term/non-existing, or curr if short-term (may have same FrameNum as other), or lowest LongTermFrameIdx including curr
+		int unref = currPic, lowest = INT_MAX;
+		for (uint64_t r = short_term_frames & ~(1ull << currPic); r != 0; r &= r - 1) {
+			int i = __builtin_ctzll(r);
+			int FrameNum = i == au->local_mmco5Pic ? 0 : dec->FrameNums[i];
+			if (lowest > FrameNum)
+				lowest = FrameNum, unref = i;
+		}
+		if (long_term_frame && lowest == INT_MAX) {
+			for (uint64_t r = long_term_frames; r != 0; r &= r - 1) {
+				int i = __builtin_ctzll(r);
+				if (lowest > au->next_LongTermFrameIdx[i])
+					lowest = au->next_LongTermFrameIdx[unref = i];
+			}
+		}
+		short_term_frames &= ~(1ull << unref);
+		long_term_frames &= ~(1ull << unref);
+	}
+	au->next_short_term_frames = (au->next_short_term_frames & ~side) | short_term_frames;
+	au->next_long_term_frames = (au->next_long_term_frames & ~side) | long_term_frames;
 }
 
 
@@ -1192,8 +1283,9 @@ static void initialize_task(Edge264Decoder *dec, Edge264SeqParameterSet *sps, Ed
 
 
 /**
- * This function matches slice_header() in 7.3.3, which it parses while updating
- * the DPB and initialising slice data for further decoding.
+ * This function matches slice_header() in 7.3.3, computing the header effects
+ * into a local struct, committing it once the header is valid, then filling
+ * a task for a worker to decode the slide data.
  */
 int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg)
 {
@@ -1201,42 +1293,46 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 	static const char * const disable_deblocking_filter_idc_names[3] = {"enabled", "disabled", "sliced"};
 	int ret;
 	
+	// enable MVC on the first non-zero view_id (may call new_sequence), then copy the AU state
+	if (dec->nal_unit_type != 20)
+		dec->IdrPicFlag = dec->nal_unit_type == 5;
+	else if (!~dec->base_views && dec->sps[1].log2_max_frame_num && (ret = update_mvc_ref_caps(dec, 1)))
+		return ret;
+	Edge264AccessUnit au;
+	memcpy(&au, &dec->au, sizeof(au));
+	au.view_id = dec->nal_unit_type == 20;
+	au.is_curr_ref[au.view_id] = dec->nal_ref_idc != 0;
+	Edge264SeqParameterSet *sps = &dec->sps[au.view_id];
+	
 	// find and reserve an empty task to fill
-	unsigned avail_tasks;
-	while (!(avail_tasks = 0xffff & ~dec->busy_tasks))
+	while (!(0xffff & ~dec->busy_tasks))
 		pthread_cond_wait(&dec->task_complete, &dec->lock);
-	Edge264Task *t = dec->tasks + __builtin_ctz(avail_tasks);
+	Edge264Task *t = dec->tasks + __builtin_ctz(~dec->busy_tasks);
 	t->unref_cb = unref_cb;
 	t->unref_arg = unref_arg;
 	t->RefPicList_v[0] = t->RefPicList_v[1] = t->RefPicList_v[2] = t->RefPicList_v[3] =
 		(i8x16){-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
-	
-	// check on view_id
-	int view_id = dec->nal_unit_type == 20;
-	Edge264SeqParameterSet *sps = &dec->sps[view_id];
-	if (!view_id)
-		dec->IdrPicFlag = dec->nal_unit_type == 5;
 	
 	// first important fields and checks before decoding the slice header
 	t->first_mb_in_slice = get_ue32(&dec->gb, sps->pic_width_in_mbs * sps->pic_height_in_mbs - 1);
 	int slice_type = get_ue16(&dec->gb, 9);
 	slice_type = (dec->nal_unit_type == 5 || sps->max_num_ref_frames == 0) ? 2 : slice_type; // enforce condition in 7.4.3
 	t->slice_type = (slice_type < 5) ? slice_type : slice_type - 5;
-	int pic_parameter_set_id = get_ue16(&dec->gb, dec->max_pps_id);
+	au.pic_parameter_set_id = get_ue16(&dec->gb, dec->max_pps_id);
 	log_dec(dec, "  first_mb_in_slice: %u\n"
 		"  slice_type: %u # %s%s\n"
 		"  pic_parameter_set_id: %u\n",
 		t->first_mb_in_slice,
 		slice_type, slice_type_names[t->slice_type], unsup_if(t->slice_type > 2),
-		pic_parameter_set_id);
+		au.pic_parameter_set_id);
 	if (dec->gb.oob || !sps->log2_max_frame_num ||
-		!dec->PPS[pic_parameter_set_id].num_ref_idx_active[0])
+		!dec->PPS[au.pic_parameter_set_id].num_ref_idx_active[0])
 		return print_dec(dec, "  decode_NAL_result: %s\n", EBADMSG); // exit now if SPS/PPS wasn't initialized or starting mb is wrong
 	if (t->slice_type > 2)
 		return print_dec(dec, "  decode_NAL_result: %s\n", ENOTSUP); // exit now if the rest of the slice can't be correctly parsed
-	t->pps = dec->PPS[pic_parameter_set_id];
+	t->pps = dec->PPS[au.pic_parameter_set_id];
 	
-	// keep frame_num on stack until we can compute FrameNum after end_access_unit
+	// keep frame_num on stack until we can compute FrameNum
 	int frame_num = get_uv(&dec->gb, sps->log2_max_frame_num);
 	frame_num = dec->IdrPicFlag ? 0 : frame_num; // enforce condition in 7.4.3
 	
@@ -1255,130 +1351,100 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 	t->MbaffFrameFlag = sps->mb_adaptive_frame_field_flag & ~t->field_pic_flag;
 	
 	// idr_pic_id is used to detect new frames in streams of IDRs
-	int idr_pic_id = -1;
+	au.idr_pic_id = -1;
 	if (dec->IdrPicFlag) {
-		idr_pic_id = get_ue32(&dec->gb, 65535);
-		log_dec(dec, "  idr_pic_id: %u\n", idr_pic_id);
+		au.idr_pic_id = get_ue32(&dec->gb, 65535);
+		log_dec(dec, "  idr_pic_id: %u\n", au.idr_pic_id);
+	}
+	
+	// parse the raw POC fields first, since they also detect new access units
+	au.pic_order_cnt_lsb = au.delta_pic_order_cnt_bottom = au.delta_pic_order_cnt0 = au.delta_pic_order_cnt1 = 0;
+	if (sps->pic_order_cnt_type == 0) {
+		au.pic_order_cnt_lsb = get_uv(&dec->gb, sps->log2_max_pic_order_cnt_lsb);
+		if (t->pps.bottom_field_pic_order_in_frame_present_flag && !t->field_pic_flag)
+			au.delta_pic_order_cnt_bottom = get_se32(&dec->gb, (-1u << 31) + 1, (1u << 31) - 1);
+	} else if (sps->pic_order_cnt_type == 1 && !sps->delta_pic_order_always_zero_flag) {
+		au.delta_pic_order_cnt0 = get_se32(&dec->gb, (-1u << 31) + 1, (1u << 31) - 1);
+		if (t->pps.bottom_field_pic_order_in_frame_present_flag && !t->field_pic_flag)
+			au.delta_pic_order_cnt1 = get_se32(&dec->gb, (-1u << 31) + 1, (1u << 31) - 1);
 	}
 	
 	// detect the start of a new access unit (7.4.1.2.4 and G.7.4.1.2.4)
 	int FrameNumMask = (1 << sps->log2_max_frame_num) - 1;
-	int pic = dec->currPic[view_id];
-	if (pic >= 0 && (view_id != dec->last_view_id || frame_num != (dec->FrameNums[pic] & FrameNumMask) ||
-		pic_parameter_set_id != dec->pic_parameter_set_id ||
-		(dec->nal_ref_idc > 0) != dec->is_curr_ref[view_id] ||
-		idr_pic_id != dec->idr_pic_id) && (ret = end_access_unit(dec)))
-		return ret;
-
-	// compute Top/BottomFieldOrderCnt (8.2.1), don't change the outer 3-branch structure
-	int FrameNum, TopFieldOrderCnt, BottomFieldOrderCnt;
-	int pic_order_cnt_lsb = 0, delta_pic_order_cnt_bottom = 0, delta_pic_order_cnt0 = 0, delta_pic_order_cnt1 = 0;
-	if (sps->pic_order_cnt_type == 0) {
-		pic_order_cnt_lsb = get_uv(&dec->gb, sps->log2_max_pic_order_cnt_lsb);
-		if (t->pps.bottom_field_pic_order_in_frame_present_flag && !t->field_pic_flag)
-			delta_pic_order_cnt_bottom = get_se32(&dec->gb, (-1u << 31) + 1, (1u << 31) - 1);
-		if (dec->currPic[view_id] >= 0 && (pic_order_cnt_lsb != dec->pic_order_cnt_lsb ||
-			delta_pic_order_cnt_bottom != dec->delta_pic_order_cnt_bottom) && (ret = end_access_unit(dec)))
-			return ret;
-		int PrevRefFrameNum = dec->IdrPicFlag ? 0 : dec->PrevRefFrameNum[view_id];
-		FrameNum = dec->IdrPicFlag ? 0 : PrevRefFrameNum + 1 + ((frame_num - PrevRefFrameNum - 1) & FrameNumMask); // PrevRefFrameNum=frame_num=0 for IDR (7.4.3)
-		int shift = WORD_BIT - sps->log2_max_pic_order_cnt_lsb;
-		int prevPicOrderCnt = dec->IdrPicFlag ? 0 : dec->prevPicOrderCnt[view_id];
-		int inc = ((int)(((unsigned)pic_order_cnt_lsb - prevPicOrderCnt - 1) << shift) >> shift) + 1;
-		TopFieldOrderCnt = (unsigned)prevPicOrderCnt + inc;
-		BottomFieldOrderCnt = (unsigned)TopFieldOrderCnt + delta_pic_order_cnt_bottom;
-		log_dec(dec, "  pic_order_cnt: {type: 0, bits: %u, absolute: %d",
-			sps->log2_max_pic_order_cnt_lsb, TopFieldOrderCnt);
-		if (t->pps.bottom_field_pic_order_in_frame_present_flag && !t->field_pic_flag)
-			log_dec(dec, ", bottom: %d", BottomFieldOrderCnt);
-		log_dec(dec, "}\n");
-	} else if (sps->pic_order_cnt_type == 1) {
-		log_dec(dec, "  pic_order_cnt: {type: 1");
-		if (!sps->delta_pic_order_always_zero_flag) {
-			delta_pic_order_cnt0 = get_se32(&dec->gb, (-1u << 31) + 1, (1u << 31) - 1);
-			log_dec(dec, ", delta0: %d", delta_pic_order_cnt0);
-			if (t->pps.bottom_field_pic_order_in_frame_present_flag && !t->field_pic_flag) {
-				delta_pic_order_cnt1 = get_se32(&dec->gb, (-1u << 31) + 1, (1u << 31) - 1);
-				log_dec(dec, ", delta1: %d", delta_pic_order_cnt1);
-			}
+	int pic = dec->au.currPic[au.view_id];
+	int PrevRefFrameNum = dec->PrevRefFrameNum[au.view_id];
+	int prevPicOrderCnt = dec->prevPicOrderCnt[au.view_id];
+	if (pic >= 0 && (au.view_id != dec->au.view_id || frame_num != (dec->FrameNums[pic] & FrameNumMask) ||
+		au.pic_parameter_set_id != dec->au.pic_parameter_set_id ||
+		au.is_curr_ref[au.view_id] != dec->au.is_curr_ref[au.view_id] ||
+		au.idr_pic_id != dec->au.idr_pic_id ||
+		au.pic_order_cnt_lsb != dec->au.pic_order_cnt_lsb ||
+		au.delta_pic_order_cnt_bottom != dec->au.delta_pic_order_cnt_bottom ||
+		au.delta_pic_order_cnt0 != dec->au.delta_pic_order_cnt0 ||
+		au.delta_pic_order_cnt1 != dec->au.delta_pic_order_cnt1)) {
+		if (dec->au.is_curr_ref[au.view_id]) {
+			PrevRefFrameNum = dec->FrameNums[pic];
+			prevPicOrderCnt = dec->FieldOrderCnt[pic][0];
 		}
-		if (dec->currPic[view_id] >= 0 && (delta_pic_order_cnt0 != dec->delta_pic_order_cnt0 ||
-			delta_pic_order_cnt1 != dec->delta_pic_order_cnt1) && (ret = end_access_unit(dec)))
-			return ret;
-		int PrevRefFrameNum = dec->IdrPicFlag ? 0 : dec->PrevRefFrameNum[view_id];
-		FrameNum = dec->IdrPicFlag ? 0 : PrevRefFrameNum + 1 + ((frame_num - PrevRefFrameNum - 1) & FrameNumMask); // PrevRefFrameNum=frame_num=0 for IDR (7.4.3)
-		int absFrameNum = (sps->num_ref_frames_in_pic_order_cnt_cycle > 0) ? FrameNum : 0;
-		absFrameNum -= (dec->nal_ref_idc == 0 && absFrameNum > 0);
-		TopFieldOrderCnt = (unsigned)delta_pic_order_cnt0 + (dec->nal_ref_idc ? 0 : sps->offset_for_non_ref_pic);
-		if (absFrameNum > 0) {
-			TopFieldOrderCnt += (unsigned)((absFrameNum - 1) / sps->num_ref_frames_in_pic_order_cnt_cycle) *
-				sps->PicOrderCntDeltas[sps->num_ref_frames_in_pic_order_cnt_cycle - 1] +
-				sps->PicOrderCntDeltas[(absFrameNum - 1) % sps->num_ref_frames_in_pic_order_cnt_cycle];
+		if (dec->au.is_mmco5_frame && ((dec->au.next_short_term_frames | dec->au.next_long_term_frames) >> pic & 1)) {
+			PrevRefFrameNum = 0;
+			prevPicOrderCnt = (unsigned)dec->FieldOrderCnt[pic][0] - mins(dec->FieldOrderCnt[pic][0], dec->FieldOrderCnt[pic][1]);
 		}
-		BottomFieldOrderCnt = (unsigned)TopFieldOrderCnt + sps->offset_for_top_to_bottom_field + delta_pic_order_cnt1;
-		log_dec(dec, (TopFieldOrderCnt == BottomFieldOrderCnt) ?
-			", absolute: %d}\n" : ", absolute: %d, bottom: %d}\n",
-			TopFieldOrderCnt, BottomFieldOrderCnt);
-	} else {
-		int PrevRefFrameNum = dec->IdrPicFlag ? 0 : dec->PrevRefFrameNum[view_id];
-		FrameNum = dec->IdrPicFlag ? 0 : PrevRefFrameNum + 1 + ((frame_num - PrevRefFrameNum - 1) & FrameNumMask); // PrevRefFrameNum=frame_num=0 for IDR (7.4.3)
-		TopFieldOrderCnt = BottomFieldOrderCnt = (unsigned)FrameNum * 2 + (dec->nal_ref_idc != 0) - 1;
-		log_dec(dec, "  pic_order_cnt: {type: 2, absolute: %d}\n", TopFieldOrderCnt);
+		pic = -1;
 	}
-	log_dec(dec, "  frame_num: {bits: %u, absolute: %u}\n",
-		sps->log2_max_frame_num, FrameNum);
 	
-	// find a slot index now so we can include it in the reference lists
-	int currPic = dec->currPic[view_id];
-	int otherPic = dec->currPic[view_id ^ 1];
-	uint64_t side = dec->base_views ^ -view_id;
-	if (currPic < 0) {
-		if (otherPic >= 0 && TopFieldOrderCnt != (int32_t)dec->FieldOrderCnt[otherPic][0] &&
-			(ret = end_access_unit(dec)))
-			return ret;
-		if (view_id && !~dec->base_views) {
-			if ((ret = update_ref_caps(dec, 1)))
-				return ret;
-			side = ~dec->base_views;
-		}
-		if (__builtin_expect(FrameNum - dec->PrevRefFrameNum[view_id] > 1, 0) &&
-			(ret = insert_gap_frames(dec, sps, view_id, FrameNum)))
-			return ret;
+	au.local_FrameNum = dec->IdrPicFlag ? 0 : PrevRefFrameNum + 1 + ((frame_num - PrevRefFrameNum - 1) & FrameNumMask);
+	int gap = pic < 0 && !dec->IdrPicFlag ? au.local_FrameNum - PrevRefFrameNum - 1 : 0;
+	log_dec(dec, "  frame_num: {bits: %u, absolute: %u}\n",
+		sps->log2_max_frame_num, au.local_FrameNum);
+	compute_poc(dec, sps, t, &au, prevPicOrderCnt);
+	
+	// find a new picture slot now, so we can compute next ref flags at parse time
+	uint64_t side = dec->base_views ^ -au.view_id;
+	if (pic < 0) {
 		if (!(side & ~unavail_frames(dec)))
 			return ENOBUFS; // exit here if we must wait for get_frame to consume and return a frame slot
 		uint64_t avail;
 		while (!(avail = side & ~unavail_frames(dec) & ~depended_frames(dec)))
 			pthread_cond_wait(&dec->task_complete, &dec->lock);
-		currPic = __builtin_ctzll(avail);
-		if (dec->samples_buffers[currPic] == NULL &&
-			(ret = alloc_frame(dec, currPic, currPic - __builtin_ctzll(side) <= sps->max_dec_frame_buffering ? ENOMEM : ENOBUFS)))
-			return ret;
-		
-		// nothing fails past this point
-		dec->FrameNums[currPic] = FrameNum;
-		dec->pic_parameter_set_id = pic_parameter_set_id;
-		dec->is_curr_ref[view_id] = dec->nal_ref_idc != 0;
-		dec->idr_pic_id = idr_pic_id;
-		dec->pic_order_cnt_lsb = pic_order_cnt_lsb;
-		dec->delta_pic_order_cnt_bottom = delta_pic_order_cnt_bottom;
-		dec->delta_pic_order_cnt0 = delta_pic_order_cnt0;
-		dec->delta_pic_order_cnt1 = delta_pic_order_cnt1;
+		pic = __builtin_ctzll(avail);
 	}
+	au.currPic[au.view_id] = pic;
 	
-	// ignore slices of complete views (e.g. concealed for inter-view prediction)
-	if (dec->currPic[view_id] >= 0 && dec->next_deblock_addr[currPic] == INT_MAX)
-		return print_dec(dec, "  decode_NAL_result: %s\n", EBADMSG);
-	
-	// each slice has the initial references state of the previous frame
-	dec->next_short_term_frames = (dec->next_short_term_frames & ~side) | (dec->prev_short_term_frames & side);
-	dec->next_long_term_frames = (dec->next_long_term_frames & ~side) | (dec->prev_long_term_frames & side);
-	for (uint64_t r = dec->prev_long_term_frames & side; r; r &= r - 1) {
-		int i = __builtin_ctzll(r);
-		dec->next_LongTermFrameIdx[i] = dec->prev_LongTermFrameIdx[i];
+	// infer end of access unit
+	au.local_mmco5Pic = -1;
+	if (dec->au.currPic[au.view_id] >= 0 ? pic != dec->au.currPic[au.view_id] : dec->au.currPic[au.view_id ^ 1] >= 0 && au.local_TopFieldOrderCnt != dec->FieldOrderCnt[dec->au.currPic[au.view_id ^ 1]][0]) {
+		if (dec->au.is_mmco5_frame) { // keeps only the references of its own frame (both sides cover all slots)
+			au.local_TopFieldOrderCnt += 1ll << 32;
+			au.local_BottomFieldOrderCnt += 1ll << 32;
+			au.local_mmco5Pic = dec->au.currPic[au.view_id];
+			uint64_t keep = (dec->au.currPic[0] >= 0 ? 1ull << dec->au.currPic[0] : 0) | (dec->au.currPic[1] >= 0 ? 1ull << dec->au.currPic[1] : 0);
+			au.next_short_term_frames &= keep;
+			au.next_long_term_frames &= keep;
+		}
+		au.currPic[au.view_id ^ 1] = -1;
+		au.is_idr_frame = au.is_mmco5_frame = 0;
+		au.inter_view_ref = 1;
+	} else {
+		// each slice has the initial references state of the previous frame
+		au.next_short_term_frames = (au.next_short_term_frames & ~side) | (dec->prev_short_term_frames & side);
+		au.next_long_term_frames = (au.next_long_term_frames & ~side) | (dec->prev_long_term_frames & side);
+		for (uint64_t r = dec->prev_long_term_frames & side; r; r &= r - 1) {
+			int i = __builtin_ctzll(r);
+			au.next_LongTermFrameIdx[i] = dec->prev_LongTermFrameIdx[i];
+		}
 	}
-	if (!view_id)
-		dec->inter_view_ref = dec->inter_view_flag;
-	dec->last_view_id = view_id;
+	if (dec->IdrPicFlag > au.is_idr_frame) { // the first IDR of a frame starts a new GOP
+		au.local_TopFieldOrderCnt += 1ll << 32;
+		au.local_BottomFieldOrderCnt += 1ll << 32;
+	}
+	au.is_idr_frame |= dec->IdrPicFlag;
+	if (!au.view_id)
+		au.inter_view_ref = dec->inter_view_flag;
+	
+	// on a frame_num gap, reserve non-existing frames
+	au.local_gap_pics = au.local_gap_unrefs = 0;
+	int not_enough_slots = __builtin_expect(gap > 0, 0) && reserve_gap_frames(dec, sps, &au, gap);
 	
 	// P/B slices
 	int no_refs = 0;
@@ -1402,12 +1468,12 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 		log_dec(dec, t->slice_type ? ", l0: %u, l1: %u}\n" : ", l0: %u}\n",
 			t->pps.num_ref_idx_active[0], t->pps.num_ref_idx_active[1]);
 		
-		no_refs = !parse_ref_pic_list_modification(dec, sps, t, currPic, ((int64_t)dec->poc_msb << 32) + TopFieldOrderCnt);
+		no_refs = !parse_ref_pic_list_modification(dec, sps, t, &au);
 		parse_pred_weight_table(dec, sps, t);
 	}
 	
 	if (dec->nal_ref_idc)
-		parse_dec_ref_pic_marking(dec, sps, currPic);
+		parse_dec_ref_pic_marking(dec, sps, &au);
 	
 	t->cabac_init_idc = 0;
 	if (t->pps.entropy_coding_mode_flag && t->slice_type != 2) {
@@ -1433,47 +1499,64 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 		t->FilterOffsetB = 0;
 	}
 	
-	// insert currPic into the DPB then bump to restore its frame limits
-	if (dec->currPic[view_id] < 0)
-		start_view(dec, sps, currPic, TopFieldOrderCnt, BottomFieldOrderCnt);
-	// bump even on not-first-slices, since they may have different ref frames
-	bump_extra_frames(dec, view_id, 0);
-	#if VARIANT == LOGS
-		log_dec(dec, "  DecodedPictureBuffer:\n");
-		int has_mvc = dpb_frames(dec, 1) != 0;
-		for (int v = 0; v < 2; v++) {
-			uint64_t short_term_frames = dec->next_short_term_frames;
-			uint64_t long_term_frames = dec->next_long_term_frames;
-			uint64_t outputable_frames = dec->to_get_frames & ~dec->output_frames;
-			for (uint64_t o = dpb_frames(dec, v); o; o &= o - 1) {
-				int pic = __builtin_ctzll(o);
-				uint64_t bit = 1ull << pic;
-				log_dec(dec, "  - {id: %u", dec->FrameIds[pic]);
-				if ((short_term_frames | long_term_frames) & bit)
-					log_dec(dec, ~long_term_frames & bit ? ", sref: %u" : ~short_term_frames & bit ? ", lref: %u" : ", nref: %u", short_term_frames & bit ? dec->FrameNums[pic] : dec->next_LongTermFrameIdx[pic]);
-				if (outputable_frames & bit)
-					log_dec(dec, ", poc: %d", mins(dec->FieldOrderCnt[pic][0], dec->FieldOrderCnt[pic][1]));
-				if (has_mvc)
-					log_dec(dec, ", view: %u", v);
-				log_dec(dec, "}\n");
-			}
+	// last checks before committing
+	if (dec->gb.oob || (pic == dec->au.currPic[au.view_id] && dec->next_deblock_addr[pic] == INT_MAX) || (no_refs && !not_enough_slots))
+		return print_dec(dec, "  decode_NAL_result: %s\n", EBADMSG);
+	for (uint64_t o = 1ull << pic | au.local_gap_pics; o; o &= o - 1) {
+		if ((ret = alloc_frame(dec, __builtin_ctzll(o))))
+			return ret;
+	}
+	if (not_enough_slots)
+		return ENOBUFS; // wait for get_frame to consume and return frame slots
+	
+	// last potential early return, then commit the slice updates to the decoder state
+	if (dec->au.currPic[au.view_id] >= 0 ? pic != dec->au.currPic[au.view_id] : au.currPic[au.view_id ^ 1] != dec->au.currPic[au.view_id ^ 1]) {
+		if ((ret = end_access_unit(dec, 1ull << pic | au.local_gap_pics)))
+			return ret;
+	}
+	if (gap > 0)
+		insert_gap_frames(dec, sps, &au);
+	
+	// the first IDR or mmco5 of a frame bumps all prior frames (C.4.4), and an IDR in any view starts a new GOP
+	if (au.is_idr_frame > dec->au.is_idr_frame || au.is_mmco5_frame > dec->au.is_mmco5_frame)
+		bump_prior_frames(dec);
+	dec->poc_msb += au.is_idr_frame > dec->au.is_idr_frame;
+	
+	// insert the new picture into the DPB, starting a new frame if none is open
+	if (pic != dec->au.currPic[au.view_id]) { // also after end_access_unit reset currPic
+		uint64_t bit = 1ull << pic;
+		dec->FieldOrderCnt[pic][0] = au.local_TopFieldOrderCnt;
+		dec->FieldOrderCnt[pic][1] = au.local_BottomFieldOrderCnt;
+		if (dec->frame_top_poc == INT64_MIN) {
+			dec->frame_top_poc = dec->FieldOrderCnt[pic][0];
+			dec->frame_bottom_poc = dec->FieldOrderCnt[pic][1];
 		}
-	#endif
+		dec->FrameNums[pic] = au.local_FrameNum;
+		dec->erroneous_frames &= ~bit;
+		dec->frame_flip_bits ^= bit;
+		dec->FrameIds[pic] = ++dec->prevFrameId;
+		dec->remaining_mbs[pic] = sps->pic_width_in_mbs * sps->pic_height_in_mbs;
+		dec->next_deblock_addr[pic] = 0;
+		log_dec(dec, "  FrameId: %u\n", dec->FrameIds[pic]);
+		dec->to_get_frames |= bit;
+	}
+	memcpy(&dec->au, &au, sizeof(au));
+	
+	// bump even on not-first-slices, since they may have different ref frames
+	bump_extra_frames(dec, au.view_id, 0);
+	log_dpb(dec);
 	
 	// prepare the task and signal it
-	if (no_refs || dec->gb.oob)
-		return print_dec(dec, "  decode_NAL_result: %s\n", EBADMSG);
-	int basePic = dec->currPic[0];
-	if (view_id && basePic >= 0 && dec->next_deblock_addr[basePic] != INT_MAX && dec->n_threads == 0 && (refs_to_mask(t) >> basePic & 1))
-		recover_frame(dec, basePic);
-	initialize_task(dec, sps, t, currPic);
+	if (au.view_id && dec->au.currPic[0] >= 0 && dec->next_deblock_addr[dec->au.currPic[0]] != INT_MAX && dec->n_threads == 0 && (refs_to_mask(t) >> dec->au.currPic[0] & 1))
+		recover_frame(dec, dec->au.currPic[0]);
+	initialize_task(dec, sps, t, pic);
 	int task_id = t - dec->tasks;
 	dec->busy_tasks |= 1 << task_id;
 	dec->pending_tasks |= 1 << task_id;
 	dec->task_dependencies[task_id] = refs_to_mask(t);
 	// FIXME check against dependencies on non-reference slots
 	dec->ready_tasks |= ((dec->task_dependencies[task_id] & ~ready_frames(dec)) == 0) << task_id;
-	dec->taskPics[task_id] = currPic;
+	dec->taskPics[task_id] = pic;
 	ret = print_dec(dec, dec->n_threads || dec->worker_loop != worker_loop_log ?
 		"  decode_NAL_result: %s\n" : t->pps.entropy_coding_mode_flag ?
 		"  macroblocks_cabac:\n" : "  macroblocks_cavlc:\n", 0);
@@ -1483,26 +1566,6 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 		dec->worker_loop(dec);
 	}
 	return ret;
-}
-
-
-
-/**
- * In rare cases with missing views, AUDs are the only way to tell two
- * consecutive IDRs apart.
- */
-int ADD_VARIANT(parse_access_unit_delimiter)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
-	int ret = end_access_unit(dec);
-	if (ret)
-		return ret;
-	#if VARIANT == LOGS
-		static const char * const primary_pic_type_names[8] =
-			{"I", "I,P", "I,P,B", "SI", "SI,SP", "I,SI", "I,SI,P,SP", "I,SI,P,SP,B"};
-		int primary_pic_type = get_uv(&dec->gb, 3);
-		log_dec(dec, "  primary_pic_type: %u # %s\n",
-			primary_pic_type, primary_pic_type_names[primary_pic_type]);
-	#endif
-	return print_dec(dec, "  decode_NAL_result: %s\n", 0);
 }
 
 
@@ -2299,7 +2362,7 @@ int ADD_VARIANT(parse_seq_parameter_set)(Edge264Decoder *dec, Edge264UnrefCb unr
 			set_frame_format(dec, &sps);
 		}
 		dec->sps[view] = sps;
-		if (update_ref_caps(dec, 0)) // cannot trigger if new_sequence was called before
+		if (update_mvc_ref_caps(dec, 0)) // cannot trigger if new_sequence was called before
 			return ENOBUFS;
 		bump_extra_frames(dec, view, 0); // the DPB and reordering limits may have decreased
 	}

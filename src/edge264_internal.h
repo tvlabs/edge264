@@ -443,6 +443,7 @@ typedef struct Edge264Decoder {
 	int8_t nal_unit_type; // 5 significant bits, value for the current NAL
 	int8_t IdrPicFlag; // 1 significant bit, value for the current slice NAL
 	int8_t inter_view_flag; // 1 significant bit, value of the current prefix NAL
+	uint8_t max_pps_id; // 0..255, last index of PPS
 	uint32_t prevFrameId; // starts at UINT_MAX to wrap to 0 for the first frame
 	int32_t poc_msb; // upper 32 bits of 64-bit POCs, incremented at each GOP
 	int32_t plane_size_Y;
@@ -451,6 +452,7 @@ typedef struct Edge264Decoder {
 	Edge264FreeCb free_cb;
 	void *alloc_arg;
 	Parser parse_nal_unit[32];
+	Edge264PicParameterSet *PPS; // [pic_parameter_set_id], grown in powers of 2
 	void *(*worker_loop)(void *);
 	uint8_t *samples_buffers[64];
 	Edge264Macroblock *mb_buffers[64];
@@ -467,7 +469,6 @@ typedef struct Edge264Decoder {
 	union { int8_t taskPics[16]; i8x16 taskPics_v; }; // values of currPic for each task
 	Edge264Task tasks[16];
 	Edge264SeqParameterSet sps[2]; // [view]
-	Edge264PicParameterSet PPS[4];
 	Edge264Frame out; // frame format, changed along with the fields below only by set_frame_format
 	uint64_t log_base_us; // timestamp of decoder initialization
 	Edge264LogCb log_cb;
@@ -505,7 +506,7 @@ typedef struct Edge264Decoder {
 	int8_t is_mmco5_frame; // applied by end_access_unit to all views
 	int8_t inter_view_ref; // 0..1, inter_view_flag of the base view
 	int8_t last_view_id; // 0..1, view of the last slice accepted
-	int8_t pic_parameter_set_id; // of the last view entered, for detecting new access units
+	uint8_t pic_parameter_set_id; // of the last view entered, for detecting new access units
 	int32_t idr_pic_id; // of the last view entered, for detecting new access units
 	int32_t pic_order_cnt_lsb; // of the last view entered, for detecting new access units
 	int32_t delta_pic_order_cnt_bottom; // of the last view entered, for detecting new access units

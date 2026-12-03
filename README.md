@@ -11,7 +11,7 @@ It grew up as a research effort on new software engineering practices, and is no
 
 # Features
 
-edge264 supports **Progressive High** and **MVC 3D** profiles, up to level 6.2. Until the 2026-11-20 milestone of the [roadmap](#roadmap), streams using constrained intra prediction or a `pic_parameter_set_id` above 3 are reported as unsupported.
+edge264 supports **Progressive High** and **MVC 3D** profiles, up to level 6.2. Until the 2026-11-20 milestone of the [roadmap](#roadmap), streams using constrained intra prediction are reported as unsupported.
 
 Below is an overview of optional features versus Baseline (**BP**), Extended (**XP**), Main (**MP**), High (**HP**) and Stereo High (**SHP**) profiles. 💡 marks planned improvements with their target release, ✗ marks features that are not planned.
 

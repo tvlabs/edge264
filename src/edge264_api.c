@@ -110,6 +110,9 @@ Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg,
 	if (dec == NULL)
 		return NULL;
 	memset(dec, 0, sizeof(*dec));
+	if (!(dec->PPS = aligned_alloc(16, sizeof(*dec->PPS))))
+		return aligned_free(dec), NULL;
+	memset(dec->PPS, 0, sizeof(*dec->PPS));
 	dec->log_base_us = get_relative_time_us();
 	dec->currPic[0] = dec->currPic[1] = -1;
 	dec->PrevRefFrameNum[0] = dec->PrevRefFrameNum[1] = -1;
@@ -189,7 +192,7 @@ Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg,
 		}
 	#else
 		if (log_cb)
-			return aligned_free(dec), NULL;
+			return aligned_free(dec->PPS), aligned_free(dec), NULL;
 	#endif
 	
 	// get the number of logical cores if requested
@@ -224,6 +227,7 @@ Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg,
 		}
 		pthread_mutex_destroy(&dec->lock);
 	}
+	aligned_free(dec->PPS);
 	aligned_free(dec);
 	return NULL;
 }
@@ -259,6 +263,7 @@ void edge264_free(Edge264Decoder **pdec) {
 			if (dec->samples_buffers[i] != NULL)
 				dec->free_cb(dec->samples_buffers[i], dec->mb_buffers[i], dec->alloc_arg);
 		}
+		aligned_free(dec->PPS);
 		aligned_free(dec);
 	}
 }

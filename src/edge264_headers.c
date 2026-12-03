@@ -1218,23 +1218,23 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 		dec->IdrPicFlag = dec->nal_unit_type == 5;
 	
 	// first important fields and checks before decoding the slice header
-	t->first_mb_in_slice = get_ue32(&dec->gb, 139263);
+	t->first_mb_in_slice = get_ue32(&dec->gb, sps->pic_width_in_mbs * sps->pic_height_in_mbs - 1);
 	int slice_type = get_ue16(&dec->gb, 9);
 	slice_type = (dec->nal_unit_type == 5 || sps->max_num_ref_frames == 0) ? 2 : slice_type; // enforce condition in 7.4.3
 	t->slice_type = (slice_type < 5) ? slice_type : slice_type - 5;
-	int pic_parameter_set_id = get_ue16(&dec->gb, 255);
+	int pic_parameter_set_id = get_ue16(&dec->gb, dec->max_pps_id);
 	log_dec(dec, "  first_mb_in_slice: %u\n"
 		"  slice_type: %u # %s%s\n"
-		"  pic_parameter_set_id: %u%s\n",
+		"  pic_parameter_set_id: %u\n",
 		t->first_mb_in_slice,
 		slice_type, slice_type_names[t->slice_type], unsup_if(t->slice_type > 2),
-		pic_parameter_set_id, unsup_if(pic_parameter_set_id >= 4));
-	if (t->slice_type > 2 || pic_parameter_set_id >= 4)
+		pic_parameter_set_id);
+	if (dec->gb.oob || !sps->log2_max_frame_num ||
+		!dec->PPS[pic_parameter_set_id].num_ref_idx_active[0])
+		return print_dec(dec, "  decode_NAL_result: %s\n", EBADMSG); // exit now if SPS/PPS wasn't initialized or starting mb is wrong
+	if (t->slice_type > 2)
 		return print_dec(dec, "  decode_NAL_result: %s\n", ENOTSUP); // exit now if the rest of the slice can't be correctly parsed
 	t->pps = dec->PPS[pic_parameter_set_id];
-	if (!sps->log2_max_frame_num || !t->pps.num_ref_idx_active[0] ||
-		t->first_mb_in_slice >= sps->pic_width_in_mbs * sps->pic_height_in_mbs)
-		return print_dec(dec, "  decode_NAL_result: %s\n", EBADMSG); // exit now if SPS/PPS wasn't initialized or starting mb is wrong
 	
 	// keep frame_num on stack until we can compute FrameNum after end_access_unit
 	int frame_num = get_uv(&dec->gb, sps->log2_max_frame_num);
@@ -1461,7 +1461,7 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 	#endif
 	
 	// prepare the task and signal it
-	if (no_refs)
+	if (no_refs || dec->gb.oob)
 		return print_dec(dec, "  decode_NAL_result: %s\n", EBADMSG);
 	int basePic = dec->currPic[0];
 	if (view_id && basePic >= 0 && dec->next_deblock_addr[basePic] != INT_MAX && dec->n_threads == 0 && (refs_to_mask(t) >> basePic & 1))
@@ -1617,8 +1617,9 @@ static void parse_scaling_lists(Edge264Decoder *dec, u8x16 *w4x4, u8x16 *w8x8, i
 
 
 /**
- * Parses the PPS into a copy of the current SPS, then saves it into one of four
- * PPS slots if a rbsp_trailing_bits pattern follows.
+ * Parses the PPS into a copy of the current SPS, then saves it if a
+ * rbsp_trailing_bits pattern follows, growing dec->PPS to the next power of 2
+ * above pic_parameter_set_id if needed.
  */
 int ADD_VARIANT(parse_pic_parameter_set)(Edge264Decoder *dec,  Edge264UnrefCb unref_cb, void *unref_arg)
 {
@@ -1632,21 +1633,18 @@ int ADD_VARIANT(parse_pic_parameter_set)(Edge264Decoder *dec,  Edge264UnrefCb un
 	};
 	int ret = 0;
 	
-	// Actual streams never use more than 4 PPSs (I, P, B, b).
 	int pic_parameter_set_id = get_ue16(&dec->gb, 255);
-	if (pic_parameter_set_id >= 4)
-		ret = ENOTSUP;
 	get_ue16(&dec->gb, 31); // seq_parameter_set_id
 	pps.entropy_coding_mode_flag = get_u1(&dec->gb);
 	pps.bottom_field_pic_order_in_frame_present_flag = get_u1(&dec->gb);
 	int num_slice_groups = get_ue16(&dec->gb, 7) + 1;
 	if (num_slice_groups > 1)
 		ret = ENOTSUP;
-	log_dec(dec, "  pic_parameter_set_id: %u%s\n"
+	log_dec(dec, "  pic_parameter_set_id: %u\n"
 		"  entropy_coding_mode_flag: %u # %s\n"
 		"  bottom_field_pic_order_in_frame_present_flag: %u\n"
 		"  num_slice_groups: %u%s\n",
-		pic_parameter_set_id, unsup_if(pic_parameter_set_id >= 4),
+		pic_parameter_set_id,
 		pps.entropy_coding_mode_flag, pps.entropy_coding_mode_flag ? "CABAC" : "CAVLC",
 		pps.bottom_field_pic_order_in_frame_present_flag,
 		num_slice_groups, unsup_if(num_slice_groups > 1));
@@ -1700,6 +1698,19 @@ int ADD_VARIANT(parse_pic_parameter_set)(Edge264Decoder *dec,  Edge264UnrefCb un
 	// decoding errors have more precedence over unsupported features (in case errors enabled them)
 	if ((unsigned)(bytes_to_end(&dec->gb) + 2) > 2 || dec->gb.oob)
 		ret = EBADMSG;
+	if (ret == 0 && pic_parameter_set_id > dec->max_pps_id) {
+		int count = 2 << (31 - __builtin_clz(pic_parameter_set_id));
+		Edge264PicParameterSet *PPS = aligned_alloc(16, count * sizeof(*PPS));
+		if (PPS == NULL) {
+			ret = ENOMEM;
+		} else {
+			memcpy(PPS, dec->PPS, (dec->max_pps_id + 1) * sizeof(*PPS));
+			memset(PPS + dec->max_pps_id + 1, 0, (count - 1 - dec->max_pps_id) * sizeof(*PPS));
+			aligned_free(dec->PPS);
+			dec->PPS = PPS;
+			dec->max_pps_id = count - 1;
+		}
+	}
 	if (ret == 0)
 		dec->PPS[pic_parameter_set_id] = pps;
 	return print_dec(dec, "  decode_NAL_result: %s\n", ret);

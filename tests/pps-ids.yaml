@@ -1,0 +1,179 @@
+--- # Storage and use of every pic_parameter_set_id (7.4.1.2.1, 7.4.1.2.4, 7.4.2.2, 7.4.3, G.7.4.1.2.1)
+# PPSs of any id 0..255 are stored simultaneously, each NAL replacing the content of its id, and
+# persist across sequences and views. Each PPS has its own pic_init_qp (id: qp, 0: 20, 1: 22,
+# 3: 24 then 34, 5: 26, 128: 28, 255: 30) and each macroblock has a DC coefficient, so the
+# samples of each frame tell which PPS content decoded it.
+# A rejected PPS stores nothing, neither for its id nor for id 0 returned by an out-of-range
+# value: id 256 (EBADMSG), constrained_intra_pred_flag (ENOTSUP), and weighted_bipred_idc 3
+# (EBADMSG) on an existing id, all with qp 40. A slice referring to an id without PPS (below or
+# beyond the stored ids) or out of range is rejected with EBADMSG.
+# Each picture is two slices (mb 0 then mb 1), sharing their PPS id even at 128 and above.
+# Expected output (POC: PPS qp), max_num_reorder_frames=0 so frames are output in decoding order:
+# S1: 0:20 2:22 4:24 6:26 8:28 10:30 12:20 14:34, then three mmco5 frames on 28, 30, 28 that
+# differ only by pic_parameter_set_id, S2: pairs of views 0:30/30 4:28/22 8:20/20
+# Return values are 0 except the rejected PPSs and slices listed in comments, and ENOBUFS at
+# the end of each sequence until its last frame is output.
+
+# templates (not encoded by gen_avc.py)
+- !template &vui
+  overscan_appropriate_flag: -1
+  pic_struct_present_flag: 0
+  motion_vectors_over_pic_boundaries_flag: 1
+  log2_max_mv_length_horizontal: 15
+  log2_max_mv_length_vertical: 15
+  max_num_reorder_frames: 0
+  max_dec_frame_buffering: 2
+
+- !template &sps
+  nal_ref_idc: 3
+  nal_unit_type: 7 # Sequence parameter set
+  profile_idc: 100 # High
+  constraint_set_flags: [0,0,0,0,0,0]
+  level_idc: 1.0
+  chroma_format_idc: 1 # 4:2:0
+  bit_depth: {luma: 8, chroma: 8}
+  qpprime_y_zero_transform_bypass_flag: 0
+  log2_max_frame_num: 4
+  pic_order_cnt_type: 0
+  log2_max_pic_order_cnt_lsb: 5
+  max_num_ref_frames: 2
+  gaps_in_frame_num_value_allowed_flag: 0
+  pic_size_in_mbs: {width: 2, height: 1}
+  frame_mbs_only_flag: 1
+  direct_8x8_inference_flag: 0
+  vui_parameters: *vui
+
+- !template &ssps
+  <<: *sps
+  nal_unit_type: 15 # Subset sequence parameter set
+  profile_idc: 128 # Stereo High
+  view_ids: [0,1]
+  num_anchor_refs: {l0: 0, l1: 0}
+  num_non_anchor_refs: {l0: 0, l1: 0}
+  level_values_signalled:
+  - idc: 1.0
+    operation_points: [{temporal_id: 0, target_views: [0,1], num_views: 2}]
+
+- !template &pps
+  nal_ref_idc: 3
+  nal_unit_type: 8 # Picture parameter set
+  pic_parameter_set_id: 0
+  entropy_coding_mode_flag: 0 # CAVLC
+  bottom_field_pic_order_in_frame_present_flag: 0
+  num_slice_groups: 1
+  num_ref_idx_default_active: {l0: 1, l1: 1}
+  weighted_pred_flag: 0 # average
+  weighted_bipred_idc: 0 # average
+  pic_init_qp: 20
+  chroma_qp_index_offset: 0
+  deblocking_filter_control_present_flag: 0
+  constrained_intra_pred_flag: 0
+  redundant_pic_cnt_present_flag: 0
+
+- !template &idr
+  nal_ref_idc: 3
+  nal_unit_type: 5 # Coded slice of an IDR picture
+  first_mb_in_slice: 0
+  slice_type: 2 # I
+  pic_parameter_set_id: 0
+  frame_num: {bits: 4, absolute: 0}
+  idr_pic_id: 0
+  pic_order_cnt: {type: 0, bits: 5, absolute: 0}
+  no_output_of_prior_pics_flag: 0
+  long_term_reference_flag: 0
+  slice_qp_delta: 0
+  macroblocks_cavlc:
+  - {mb_type: 3, intra_chroma_pred_mode: 0, mb_qp_delta: 0, coeffLevels: [{nC: 0, c: [8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}]}
+
+- !template &i # I slice of a non-IDR picture
+  <<: *idr
+  nal_unit_type: 1 # Coded slice of a non-IDR picture
+
+- !template &idr1 # non-base view
+  <<: *idr
+  nal_unit_type: 20 # Coded slice extension
+  non_idr_flag: 0
+  priority_id: 0
+  view_id: 1
+  temporal_id: 0
+  anchor_pic_flag: 1
+  inter_view_flag: 0
+  idr_pic_id: 1
+
+- !template &i1 # non-base view
+  <<: *idr1
+  non_idr_flag: 1
+  anchor_pic_flag: 0
+
+
+
+# S1: single view
+- {<<: *sps}
+- {<<: *pps}
+# POC 0 on PPS 0
+- {<<: *idr}
+- {<<: *idr, first_mb_in_slice: 1}
+# EBADMSG: id 1 has no PPS yet
+- {<<: *i, pic_parameter_set_id: 1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 2}}
+# ids stored in increasing powers of 2, then EBADMSG for slices on ids 2 (stored below 5), 100 (none stored above 5), and the ENOTSUP PPS 9
+- {<<: *pps, pic_parameter_set_id: 1, pic_init_qp: 22}
+- {<<: *pps, pic_parameter_set_id: 3, pic_init_qp: 24}
+- {<<: *pps, pic_parameter_set_id: 5, pic_init_qp: 26}
+- {<<: *pps, pic_parameter_set_id: 9, pic_init_qp: 40, constrained_intra_pred_flag: 1}
+- {<<: *i, pic_parameter_set_id: 2, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 2}}
+- {<<: *i, pic_parameter_set_id: 100, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 2}}
+- {<<: *i, pic_parameter_set_id: 9, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 2}}
+# largest id, then the EBADMSG PPSs out of range (would replace id 0) and with weighted_bipred_idc 3 (would replace id 5), and EBADMSG for a slice out of range (would use id 0)
+- {<<: *pps, pic_parameter_set_id: 255, pic_init_qp: 30}
+- {<<: *pps, pic_parameter_set_id: 128, pic_init_qp: 28}
+- {<<: *pps, pic_parameter_set_id: 256, pic_init_qp: 40}
+- {<<: *pps, pic_parameter_set_id: 5, pic_init_qp: 40, weighted_bipred_idc: 3}
+- {<<: *i, pic_parameter_set_id: 256, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 2}}
+# POC 2, 4, 6 and 8 on PPS 1, 3, 5 (qp 26) and 128
+- {<<: *i, pic_parameter_set_id: 1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 2}}
+- {<<: *i, pic_parameter_set_id: 1, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 2}}
+- {<<: *i, pic_parameter_set_id: 3, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 5, absolute: 4}}
+- {<<: *i, pic_parameter_set_id: 3, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 5, absolute: 4}}
+- {<<: *i, pic_parameter_set_id: 5, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 5, absolute: 6}}
+- {<<: *i, pic_parameter_set_id: 5, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 5, absolute: 6}}
+- {<<: *i, pic_parameter_set_id: 128, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 0, bits: 5, absolute: 8}}
+- {<<: *i, pic_parameter_set_id: 128, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 0, bits: 5, absolute: 8}}
+# POC 10 on PPS 255, resent with the same content between its slices (joins)
+- {<<: *i, pic_parameter_set_id: 255, frame_num: {bits: 4, absolute: 5}, pic_order_cnt: {type: 0, bits: 5, absolute: 10}}
+- {<<: *pps, pic_parameter_set_id: 255, pic_init_qp: 30}
+- {<<: *i, pic_parameter_set_id: 255, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 5}, pic_order_cnt: {type: 0, bits: 5, absolute: 10}}
+# POC 12 on PPS 0 (qp 20), then PPS 3 replaced between pictures and POC 14 on its new content (qp 34)
+- {<<: *i, frame_num: {bits: 4, absolute: 6}, pic_order_cnt: {type: 0, bits: 5, absolute: 12}}
+- {<<: *i, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 6}, pic_order_cnt: {type: 0, bits: 5, absolute: 12}}
+- {<<: *pps, pic_parameter_set_id: 3, pic_init_qp: 34}
+- {<<: *i, pic_parameter_set_id: 3, frame_num: {bits: 4, absolute: 7}, pic_order_cnt: {type: 0, bits: 5, absolute: 14}}
+- {<<: *i, pic_parameter_set_id: 3, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 7}, pic_order_cnt: {type: 0, bits: 5, absolute: 14}}
+# POC 16 with mmco5 on PPS 128, then two mmco5 frames with frame_num 1 that differ from the previous one only by pic_parameter_set_id (7.4.1.2.4 NOTE 1)
+- {<<: *i, pic_parameter_set_id: 128, frame_num: {bits: 4, absolute: 8}, pic_order_cnt: {type: 0, bits: 5, absolute: 16}, memory_management_control_operations: [{mmco: 5}]}
+- {<<: *i, pic_parameter_set_id: 128, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 8}, pic_order_cnt: {type: 0, bits: 5, absolute: 16}, memory_management_control_operations: [{mmco: 5}]}
+- {<<: *i, pic_parameter_set_id: 255, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 16}, memory_management_control_operations: [{mmco: 5}]}
+- {<<: *i, pic_parameter_set_id: 255, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 16}, memory_management_control_operations: [{mmco: 5}]}
+- {<<: *i, pic_parameter_set_id: 128, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 16}, memory_management_control_operations: [{mmco: 5}]}
+- {<<: *i, pic_parameter_set_id: 128, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 16}, memory_management_control_operations: [{mmco: 5}]}
+- {nal_ref_idc: 0, nal_unit_type: 10}
+
+
+
+# S2: MVC, PPSs kept from S1 and shared by both views
+- {<<: *sps}
+- {<<: *ssps}
+# POC 0: both views on PPS 255
+- {<<: *idr, pic_parameter_set_id: 255}
+- {<<: *idr, pic_parameter_set_id: 255, first_mb_in_slice: 1}
+- {<<: *idr1, pic_parameter_set_id: 255}
+- {<<: *idr1, pic_parameter_set_id: 255, first_mb_in_slice: 1}
+# POC 4: base view on PPS 128, non-base view on PPS 1
+- {<<: *i, pic_parameter_set_id: 128, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 4}}
+- {<<: *i, pic_parameter_set_id: 128, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 4}}
+- {<<: *i1, pic_parameter_set_id: 1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 4}}
+- {<<: *i1, pic_parameter_set_id: 1, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 4}}
+# POC 8: both views on PPS 0
+- {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 5, absolute: 8}}
+- {<<: *i, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 5, absolute: 8}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 5, absolute: 8}}
+- {<<: *i1, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 5, absolute: 8}}

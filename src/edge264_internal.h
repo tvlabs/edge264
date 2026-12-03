@@ -309,6 +309,7 @@ typedef struct {
  */
 typedef struct Edge264Context {
 	Edge264Task t; // must be first in struct to use the same pointer for bitstream functions
+	int8_t Intra4x4PredMode_inter; // 2 or -2 (constrained intra), keep 4 byte aligned for SSSE3 set8 optimization
 	int8_t thread_id; // -1..15
 	uint8_t mb_qp_delta_nz; // 0..1
 	uint16_t mbx;
@@ -325,6 +326,7 @@ typedef struct Edge264Context {
 	Edge264Decoder *d;
 	Edge264CtxIdxFlags inc; // increments for CABAC indices of macroblock syntax elements
 	union { uint8_t unavail4x4[48]; i8x16 unavail4x4_v[3]; }; // unavailability of neighbouring A/B/C/D blocks
+	union { uint8_t unavail_intra[16]; i8x16 unavail_intra_v; }; // unavail4x4 for intra prediction
 	union { uint8_t nC_inc[3][16]; i8x16 nC_inc_v[3]; }; // stores the intra/inter default increment from unavailable neighbours (9.3.3.1.1.9)
 	union { uint8_t cabac[1024]; i8x16 cabac_v[64]; };
 	

@@ -130,6 +130,7 @@ static void initialize_context(Edge264Context *ctx, int currPic)
 	ctx->_mbA = ctx->_mbB = ctx->_mbC = ctx->_mbD = &unavail_mb;
 	ctx->inc.v = (i8x16){};
 	ctx->unavail4x4_v[0] = ctx->unavail4x4_v[1] = ctx->unavail4x4_v[2] = (i8x16){};
+	ctx->Intra4x4PredMode_inter = 2 - ctx->t.pps.constrained_intra_pred_flag * 4;
 	ctx->A4x4_int8_v = (i16x16){0, 0, 2, 2, 1, 4, 3, 6, 8, 8, 10, 10, 9, 12, 11, 14};
 	ctx->B4x4_int8_v = (i32x16){0, 1, 0, 1, 4, 5, 4, 5, 2, 3, 8, 9, 6, 7, 12, 13};
 	ctx->ACbCr_int8_v[0] = (i16x8){0, 0, 2, 2, 4, 4, 6, 6};
@@ -1725,7 +1726,7 @@ int ADD_VARIANT(parse_pic_parameter_set)(Edge264Decoder *dec,  Edge264UnrefCb un
 	pps.deblocking_filter_control_present_flag = get_u1(&dec->gb);
 	pps.constrained_intra_pred_flag = get_u1(&dec->gb);
 	int redundant_pic_cnt_present_flag = get_u1(&dec->gb);
-	if (pps.constrained_intra_pred_flag || redundant_pic_cnt_present_flag)
+	if (redundant_pic_cnt_present_flag)
 		ret = ENOTSUP;
 	log_dec(dec, "  num_ref_idx_default_active: {l0: %u, l1: %u}\n"
 		"  weighted_pred_flag: %u # %s\n"
@@ -1733,7 +1734,7 @@ int ADD_VARIANT(parse_pic_parameter_set)(Edge264Decoder *dec,  Edge264UnrefCb un
 		"  pic_init_qp: %u\n"
 		"  chroma_qp_index_offset: %d\n"
 		"  deblocking_filter_control_present_flag: %u\n"
-		"  constrained_intra_pred_flag: %u%s\n"
+		"  constrained_intra_pred_flag: %u\n"
 		"  redundant_pic_cnt_present_flag: %u%s\n",
 		pps.num_ref_idx_active[0], pps.num_ref_idx_active[1],
 		pps.weighted_pred_flag, weighted_pred_names[pps.weighted_pred_flag],
@@ -1741,7 +1742,7 @@ int ADD_VARIANT(parse_pic_parameter_set)(Edge264Decoder *dec,  Edge264UnrefCb un
 		pps.QPprime_Y,
 		pps.chroma_qp_index_offset,
 		pps.deblocking_filter_control_present_flag,
-		pps.constrained_intra_pred_flag, unsup_if(pps.constrained_intra_pred_flag),
+		pps.constrained_intra_pred_flag,
 		redundant_pic_cnt_present_flag, unsup_if(redundant_pic_cnt_present_flag));
 	
 	if (dec->gb.msb_cache != (size_t)1 << (SIZE_BIT - 1)) {

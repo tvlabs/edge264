@@ -11,7 +11,7 @@ It grew up as a research effort on new software engineering practices, and is no
 
 # Features
 
-edge264 supports **Progressive High** and **MVC 3D** profiles, up to level 6.2. Until the 2026-11-20 milestone of the [roadmap](#roadmap), streams using constrained intra prediction are reported as unsupported.
+edge264 supports **Progressive High** and **MVC 3D** profiles, up to level 6.2.
 
 Below is an overview of optional features versus Baseline (**BP**), Extended (**XP**), Main (**MP**), High (**HP**) and Stereo High (**SHP**) profiles. 💡 marks planned improvements with their target release, ✗ marks features that are not planned.
 
@@ -25,7 +25,7 @@ Below is an overview of optional features versus Baseline (**BP**), Extended (**
 | Data partitioning | | ✓ | | | | ✗ |
 | SI/SP slices | | ✓ | | | | ✗ |
 | Interlaced coding (PAFF, MBAFF) | | ✓ | ✓ | ✓ | ✓ | 💡 1.1-1.2 |
-| Constrained intra prediction | ✓ | ✓ | ✓ | ✓ | ✓ | 💡 1.0 |
+| Constrained intra prediction | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | B slices | | ✓ | ✓ | ✓ | ✓ | ✓ |
 | CABAC entropy coding | | | ✓ | ✓ | ✓ | ✓ |
 | 8x8 IDCT transforms | | | | ✓ | ✓ | ✓ |
@@ -46,7 +46,7 @@ Dates are targets, not guarantees. This is a solo project, so any change to a da
 | Target | Milestone |
 | --- | --- |
 | ✓ | Correct frame output order and MVC view pairing on all conformance streams (issues #16 and #32) |
-| 2026-11-20 | Fixes for wrong output on valid streams; constrained intra prediction, PPS ids ≥ 4, tolerance of common encoder defects |
+| ✓ | Fixes for wrong output on valid streams; constrained intra prediction, PPS ids ≥ 4, tolerance of common encoder defects |
 | 2026-11-27 | Draft 1.0 API published for feedback |
 | 2026-12-11 | GStreamer element and VLC module prototypes running on the draft API |
 | 2026-12-31 | Task-based multithreaded decoding, with identical output at any thread count |

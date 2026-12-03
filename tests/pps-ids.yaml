@@ -4,7 +4,7 @@
 # 3: 24 then 34, 5: 26, 128: 28, 255: 30) and each macroblock has a DC coefficient, so the
 # samples of each frame tell which PPS content decoded it.
 # A rejected PPS stores nothing, neither for its id nor for id 0 returned by an out-of-range
-# value: id 256 (EBADMSG), constrained_intra_pred_flag (ENOTSUP), and weighted_bipred_idc 3
+# value: id 256 (EBADMSG), redundant_pic_cnt_present_flag (ENOTSUP), and weighted_bipred_idc 3
 # (EBADMSG) on an existing id, all with qp 40. A slice referring to an id without PPS (below or
 # beyond the stored ids) or out of range is rejected with EBADMSG.
 # Each picture is two slices (mb 0 then mb 1), sharing their PPS id even at 128 and above.
@@ -119,7 +119,7 @@
 - {<<: *pps, pic_parameter_set_id: 1, pic_init_qp: 22}
 - {<<: *pps, pic_parameter_set_id: 3, pic_init_qp: 24}
 - {<<: *pps, pic_parameter_set_id: 5, pic_init_qp: 26}
-- {<<: *pps, pic_parameter_set_id: 9, pic_init_qp: 40, constrained_intra_pred_flag: 1}
+- {<<: *pps, pic_parameter_set_id: 9, pic_init_qp: 40, redundant_pic_cnt_present_flag: 1}
 - {<<: *i, pic_parameter_set_id: 2, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 2}}
 - {<<: *i, pic_parameter_set_id: 100, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 2}}
 - {<<: *i, pic_parameter_set_id: 9, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 5, absolute: 2}}

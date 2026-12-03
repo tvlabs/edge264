@@ -658,6 +658,8 @@ int main(int argc, char *argv[]) {
 	test("conformance/AVCv1/CAQP1_Sony_B", NULL, 0x4cb030e1);
 	test("conformance/AVCv1/CAWP1_TOSHIBA_E", NULL, 0x75a46e59);
 	test("conformance/AVCv1/CAWP5_TOSHIBA_E", NULL, 0x6ee6b60c);
+	test("conformance/AVCv1/CI1_FT_B", NULL, 0x425223e4);
+	test("conformance/AVCv1/CI_MW_D", NULL, 0x5b2f4b24);
 	test("conformance/AVCv1/CVBS3_Sony_C", NULL, 0x21e027b4);
 	test("conformance/AVCv1/CVFC1_Sony_C", NULL, 0xd6817cf1);
 	test("conformance/AVCv1/CVPCMNL1_SVA_C", NULL, 0xdb9295ed);
@@ -706,6 +708,7 @@ int main(int argc, char *argv[]) {
 	test("conformance/FRExt/HCAFR2_HHI_A", NULL, 0xa56bf50a);
 	test("conformance/FRExt/HCAFR3_HHI_A", NULL, 0x502f4341);
 	test("conformance/FRExt/HCAFR4_HHI_A", NULL, 0x81c0cc48);
+	test("conformance/FRExt/HCHP1_HHI_B", NULL, 0xa89aeaec);
 	test("conformance/FRExt/HCHP2_HHI_A", NULL, 0x989c86f6);
 	test("conformance/FRExt/HPCADQ_BRCM_B", NULL, 0x5e04fa99);
 	test("conformance/FRExt/HPCANL_BRCM_C", NULL, 0x00bb2b1d);

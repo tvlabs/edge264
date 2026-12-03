@@ -597,7 +597,7 @@ static noinline void CAFUNC(parse_NxN_residual)
 				size_t stride = ctx->t.stride[iYCbCr];
 				uint8_t *samples = ctx->samples_mb[iYCbCr] + y444[i4x4] * stride + x444[i4x4];
 				if (!mb->mbIsInterFlag)
-					decode_intra4x4(samples, stride, Intra4x4Modes[mb->Intra4x4PredMode[i4x4]][ctx->unavail4x4[i4x4]], ctx->t.samples_clip_v[iYCbCr]);
+					decode_intra4x4(samples, stride, Intra4x4Modes[mb->Intra4x4PredMode[i4x4]][ctx->unavail_intra[i4x4]], ctx->t.samples_clip_v[iYCbCr]);
 				if (mb->bits[0] & 1 << bit8x8[i4x4 >> 2]) {
 					int nA = *(mb->nC + iYCbCr * 16 + ctx->A4x4_int8[i4x4]);
 					int nB = *(mb->nC + iYCbCr * 16 + ctx->B4x4_int8[i4x4]);
@@ -627,7 +627,7 @@ static noinline void CAFUNC(parse_NxN_residual)
 				size_t stride = ctx->t.stride[iYCbCr];
 				uint8_t *samples = ctx->samples_mb[iYCbCr] + y444[i8x8 * 4] * stride + x444[i8x8 * 4];
 				if (!mb->mbIsInterFlag)
-					decode_intra8x8(samples, stride, Intra8x8Modes[mb->Intra4x4PredMode[i8x8 * 4]][ctx->unavail4x4[i8x8 * 5]], ctx->t.samples_clip_v[iYCbCr]);
+					decode_intra8x8(samples, stride, Intra8x8Modes[mb->Intra4x4PredMode[i8x8 * 4]][ctx->unavail_intra[i8x8 * 5]], ctx->t.samples_clip_v[iYCbCr]);
 				if (mb->bits[0] & 1 << bit8x8[i8x8]) {
 					#if !CABAC
 						for (int i4x4 = 0; i4x4 < 4; i4x4++) {
@@ -718,7 +718,7 @@ static inline void CAFUNC(parse_intra_chroma_pred_mode)
 			mb->f.intra_chroma_pred_mode_non_zero = (mode > 0);
 		#endif
 		log_mb(ctx, "%sintra_chroma_pred_mode: %u\n", ctx->log_indent, mode);
-		decode_intraChroma(ctx->samples_mb[1], ctx->t.stride[1] >> 1, IntraChromaModes[mode][ctx->unavail4x4[0] & 3], ctx->t.samples_clip_v[1]);
+		decode_intraChroma(ctx->samples_mb[1], ctx->t.stride[1] >> 1, IntraChromaModes[mode][ctx->unavail_intra[0] & 3], ctx->t.samples_clip_v[1]);
 	}
 }
 
@@ -748,6 +748,29 @@ static inline int CAFUNC(parse_intraNxN_pred_mode, int luma4x4BlkIdx)
 	log_mb(ctx, luma4x4BlkIdx ? ",%d" : "%d", rem_intra_pred_mode);
 	return mode;
 }
+
+
+
+#if !CABAC
+	static const i8x16 block_unavailability[16] = {
+		{ 0,  0,  0,  4,  0,  0,  0,  4,  0,  0,  0,  4,  0,  4,  0,  4},
+		{ 1,  0,  9,  4,  0,  0,  0,  4,  9,  0,  9,  4,  0,  4,  0,  4},
+		{ 6, 14,  0,  4, 14, 10,  0,  4,  0,  0,  0,  4,  0,  4,  0,  4},
+		{ 7, 14,  9,  4, 14, 10,  0,  4,  9,  0,  9,  4,  0,  4,  0,  4},
+		{ 0,  0,  0,  4,  0,  4,  0,  4,  0,  0,  0,  4,  0,  4,  0,  4},
+		{ 1,  0,  9,  4,  0,  4,  0,  4,  9,  0,  9,  4,  0,  4,  0,  4},
+		{ 6, 14,  0,  4, 14, 14,  0,  4,  0,  0,  0,  4,  0,  4,  0,  4},
+		{ 7, 14,  9,  4, 14, 14,  0,  4,  9,  0,  9,  4,  0,  4,  0,  4},
+		{ 8,  0,  0,  4,  0,  0,  0,  4,  0,  0,  0,  4,  0,  4,  0,  4},
+		{ 9,  0,  9,  4,  0,  0,  0,  4,  9,  0,  9,  4,  0,  4,  0,  4},
+		{14, 14,  0,  4, 14, 10,  0,  4,  0,  0,  0,  4,  0,  4,  0,  4},
+		{15, 14,  9,  4, 14, 10,  0,  4,  9,  0,  9,  4,  0,  4,  0,  4},
+		{ 8,  0,  0,  4,  0,  4,  0,  4,  0,  0,  0,  4,  0,  4,  0,  4},
+		{ 9,  0,  9,  4,  0,  4,  0,  4,  9,  0,  9,  4,  0,  4,  0,  4},
+		{14, 14,  0,  4, 14, 14,  0,  4,  0,  0,  0,  4,  0,  4,  0,  4},
+		{15, 14,  9,  4, 14, 14,  0,  4,  9,  0,  9,  4,  0,  4,  0,  4},
+	};
+#endif
 
 
 
@@ -783,6 +806,11 @@ static noinline void CAFUNC(parse_I_mb, int mb_type_or_ctxIdx)
 	#endif
 	mb->mbIsInterFlag = 0;
 	mb->f.inter_eqs_s = little_endian32(0x1b5fbbff);
+	ctx->unavail_intra_v = ctx->unavail4x4_v[0];
+	if (ctx->t.pps.constrained_intra_pred_flag) {
+		int inter_neighbors = mbA->mbIsInterFlag | mbB->mbIsInterFlag << 1 | mbC->mbIsInterFlag << 2 | mbD->mbIsInterFlag << 3;
+		ctx->unavail_intra_v = block_unavailability[(ctx->unavail4x4[0] & 11) | (ctx->unavail4x4[5] & 4) | inter_neighbors];
+	}
 	mb->refIdx_l = -1;
 	mb->refPic_l = -1;
 	mb->mvs_v[0] = mb->mvs_v[1] = mb->mvs_v[2] = mb->mvs_v[3] = mb->mvs_v[4] = mb->mvs_v[5] = mb->mvs_v[6] = mb->mvs_v[7] = (i16x8){};
@@ -859,7 +887,7 @@ static noinline void CAFUNC(parse_I_mb, int mb_type_or_ctxIdx)
 			{I16x16_P_8 , I16x16_DC_A_8, I16x16_DC_B_8, I16x16_DC_AB_8},
 		};
 		mb->Intra4x4PredMode_v = (i8x16){2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2};
-		decode_intra16x16(ctx->samples_mb[0], ctx->t.stride[0], Intra16x16Modes[mode][ctx->unavail4x4[0] & 3], ctx->t.samples_clip_v[0]); // FIXME 4:4:4
+		decode_intra16x16(ctx->samples_mb[0], ctx->t.stride[0], Intra16x16Modes[mode][ctx->unavail_intra[0] & 3], ctx->t.samples_clip_v[0]); // FIXME 4:4:4
 		CACALL(parse_intra_chroma_pred_mode);
 		CAJUMP(parse_Intra16x16_residual);
 		
@@ -1282,7 +1310,7 @@ static void CAFUNC(parse_B_mb)
 {
 	// Inter initializations
 	mb->mbIsInterFlag = 1;
-	mb->Intra4x4PredMode_v = (i8x16){2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2};
+	mb->Intra4x4PredMode_v = set8(ctx->Intra4x4PredMode_inter);
 	#if CABAC
 		mb->absMvd_v[0] = mb->absMvd_v[1] = mb->absMvd_v[2] = mb->absMvd_v[3] = (u8x16){};
 	#endif
@@ -1548,7 +1576,7 @@ static void CAFUNC(parse_P_mb)
 {
 	// Inter initializations
 	mb->mbIsInterFlag = 1;
-	mb->Intra4x4PredMode_v = (i8x16){2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2};
+	mb->Intra4x4PredMode_v = set8(ctx->Intra4x4PredMode_inter);
 	mb->refIdx_l = (int64_t)(i8x8){0, 0, 0, 0, -1, -1, -1, -1};
 	#if CABAC
 		mb->absMvd_v[0] = mb->absMvd_v[1] = (u8x16){};
@@ -1631,24 +1659,6 @@ static void CAFUNC(parse_P_mb)
  */
 static noinline void CAFUNC(parse_slice_data)
 {
-	static const i8x16 block_unavailability[16] = {
-		{ 0,  0,  0,  4,  0,  0,  0,  4,  0,  0,  0,  4,  0,  4,  0,  4},
-		{ 1,  0,  9,  4,  0,  0,  0,  4,  9,  0,  9,  4,  0,  4,  0,  4},
-		{ 6, 14,  0,  4, 14, 10,  0,  4,  0,  0,  0,  4,  0,  4,  0,  4},
-		{ 7, 14,  9,  4, 14, 10,  0,  4,  9,  0,  9,  4,  0,  4,  0,  4},
-		{ 0,  0,  0,  4,  0,  4,  0,  4,  0,  0,  0,  4,  0,  4,  0,  4},
-		{ 1,  0,  9,  4,  0,  4,  0,  4,  9,  0,  9,  4,  0,  4,  0,  4},
-		{ 6, 14,  0,  4, 14, 14,  0,  4,  0,  0,  0,  4,  0,  4,  0,  4},
-		{ 7, 14,  9,  4, 14, 14,  0,  4,  9,  0,  9,  4,  0,  4,  0,  4},
-		{ 8,  0,  0,  4,  0,  0,  0,  4,  0,  0,  0,  4,  0,  4,  0,  4},
-		{ 9,  0,  9,  4,  0,  0,  0,  4,  9,  0,  9,  4,  0,  4,  0,  4},
-		{14, 14,  0,  4, 14, 10,  0,  4,  0,  0,  0,  4,  0,  4,  0,  4},
-		{15, 14,  9,  4, 14, 10,  0,  4,  9,  0,  9,  4,  0,  4,  0,  4},
-		{ 8,  0,  0,  4,  0,  4,  0,  4,  0,  0,  0,  4,  0,  4,  0,  4},
-		{ 9,  0,  9,  4,  0,  4,  0,  4,  9,  0,  9,  4,  0,  4,  0,  4},
-		{14, 14,  0,  4, 14, 14,  0,  4,  0,  0,  0,  4,  0,  4,  0,  4},
-		{15, 14,  9,  4, 14, 14,  0,  4,  9,  0,  9,  4,  0,  4,  0,  4},
-	};
 	
 	int end_of_slice_flag = 0;
 	do {
@@ -1753,13 +1763,13 @@ static noinline void CAFUNC(parse_slice_data)
 		}
 		
 		// initialize common macroblock values
-		ctx->unavail4x4_v[0] = block_unavailability[unavail16x16];
 		ctx->inc.v = mbA->f.v + mbB->f.v + (mbB->f.v & flags_twice.v);
 		mb->f.v = (i8x16){};
 		mb->deblock_flags = filter_edges | (ctx->t.disable_deblocking_filter_idc != 1) << 1;
 		mb->FilterOffsetA = ctx->t.FilterOffsetA;
 		mb->FilterOffsetB = ctx->t.FilterOffsetB;
 		mb->QP_s = ctx->t.QP_s;
+		ctx->unavail4x4_v[0] = block_unavailability[unavail16x16];
 		if (ctx->t.ChromaArrayType == 1) { // FIXME 4:2:2
 			ctx->unavail4x4_v[1] = shuffle(ctx->unavail4x4_v[0], (i8x16){0, 4, 8, 12, 0, 4, 8, 12, -1, -1, -1, -1, -1, -1, -1, -1});
 			mb->bits_l = (mbA->bits_l >> 3 & 0x11111100111111) | (mbB->bits_l >> 1 & 0x42424200424242);

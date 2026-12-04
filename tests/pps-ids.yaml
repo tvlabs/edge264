@@ -1,12 +1,14 @@
 --- # Storage and use of every pic_parameter_set_id (7.4.1.2.1, 7.4.1.2.4, 7.4.2.2, 7.4.3, G.7.4.1.2.1)
 # PPSs of any id 0..255 are stored simultaneously, each NAL replacing the content of its id, and
-# persist across sequences and views. Each PPS has its own pic_init_qp (id: qp, 0: 20, 1: 22,
-# 3: 24 then 34, 5: 26, 128: 28, 255: 30) and each macroblock has a DC coefficient, so the
-# samples of each frame tell which PPS content decoded it.
+# persist across sequences and views. A PPS may precede the SPS, unless it has scaling lists.
+# Each PPS has its own pic_init_qp (id: qp, 0: 20, 1: 22, 3: 24 then 34, 5: 26, 128: 28,
+# 255: 30) and each macroblock has a DC coefficient, so the samples of each frame tell which
+# PPS content decoded it.
 # A rejected PPS stores nothing, neither for its id nor for id 0 returned by an out-of-range
-# value: id 256 (EBADMSG), redundant_pic_cnt_present_flag (ENOTSUP), and weighted_bipred_idc 3
-# (EBADMSG) on an existing id, all with qp 40. A slice referring to an id without PPS (below or
-# beyond the stored ids) or out of range is rejected with EBADMSG.
+# value: id 256 (EBADMSG), redundant_pic_cnt_present_flag (ENOTSUP), weighted_bipred_idc 3
+# (EBADMSG) on an existing id, and scaling lists before any SPS (EBADMSG), all with qp 40. A
+# slice referring to an id without PPS (below or beyond the stored ids) or out of range is
+# rejected with EBADMSG.
 # Each picture is two slices (mb 0 then mb 1), sharing their PPS id even at 128 and above.
 # Expected output (POC: PPS qp), max_num_reorder_frames=0 so frames are output in decoding order:
 # S1: 0:20 2:22 4:24 6:26 8:28 10:30 12:20 14:34, then three mmco5 frames on 28, 30, 28 that
@@ -108,8 +110,10 @@
 
 
 # S1: single view
-- {<<: *sps}
+# PPS 0 before any SPS is accepted, but EBADMSG with scaling lists (their number depends on the SPS)
 - {<<: *pps}
+- {<<: *pps, pic_init_qp: 40, transform_8x8_mode_flag: 1, pic_scaling_matrix: [[],[],[],[],[],[],[],[]], second_chroma_qp_index_offset: 0}
+- {<<: *sps}
 # POC 0 on PPS 0
 - {<<: *idr}
 - {<<: *idr, first_mb_in_slice: 1}

@@ -610,7 +610,7 @@ int main(int argc, char *argv[]) {
 	test("tests/reflist-poc-distance", NULL, 0x7526d028);
 	test("tests/cavlc-run-before-zeros", NULL, 0xa65e917d);
 	test("tests/recover-p-slice", NULL, 0x4bef96e8);
-	test("tests/recover-p-skip-weights", NULL, 0x239e5f47);
+	test("tests/recover-p-skip-weights", NULL, 0xe8a26e24);
 	test("tests/slice-first-mb-oob", NULL, 0x65752e1a);
 	test("tests/mc-narrow-picture", NULL, 0xb3ef45a2);
 	test("tests/mvc-format-change-unpaired", NULL, 0x1380def2);
@@ -622,7 +622,7 @@ int main(int argc, char *argv[]) {
 	test("tests/weighted-denom7", NULL, 0xf91840a6);
 	test("tests/cavlc8x8-deblock", NULL, 0xba1c5e5b);
 	test("tests/weighted-bipred-reserved", NULL, 0x962f83c3);
-	test("tests/pps-ids", NULL, 0x9e7d90d8);
+	test("tests/pps-ids", NULL, 0x5eeb11c8);
 	test("conformance/AVCv1/AUD_MW_E", NULL, 0x7c4f9ffe);
 	test("conformance/AVCv1/BA1_FT_C", NULL, 0x420267fc);
 	test("conformance/AVCv1/BA1_Sony_D", NULL, 0x12819dd0);

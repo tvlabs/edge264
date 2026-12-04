@@ -1681,9 +1681,8 @@ static void parse_scaling_lists(Edge264Decoder *dec, u8x16 *w4x4, u8x16 *w8x8, i
 
 
 /**
- * Parses the PPS into a copy of the current SPS, then saves it if a
- * rbsp_trailing_bits pattern follows, growing dec->PPS to the next power of 2
- * above pic_parameter_set_id if needed.
+ * Parses the PPS into a zeroed struct, then saves it in dec->PPS if fully
+ * valid, growing to the next power of 2 above pic_parameter_set_id if needed.
  */
 int ADD_VARIANT(parse_pic_parameter_set)(Edge264Decoder *dec,  Edge264UnrefCb unref_cb, void *unref_arg)
 {
@@ -1751,6 +1750,8 @@ int ADD_VARIANT(parse_pic_parameter_set)(Edge264Decoder *dec,  Edge264UnrefCb un
 			pps.transform_8x8_mode_flag);
 		pps.pic_scaling_matrix_present_flag = get_u1(&dec->gb);
 		if (pps.pic_scaling_matrix_present_flag) {
+			if (!dec->sps[0].log2_max_frame_num) // fail if we need an SPS
+				ret = EBADMSG;
 			log_dec(dec, "  pic_scaling_matrix:\n");
 			parse_scaling_lists(dec, pps.weightScale4x4_v, pps.weightScale8x8_v, pps.transform_8x8_mode_flag, dec->sps[0].chroma_format_idc);
 		}

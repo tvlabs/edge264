@@ -105,6 +105,62 @@ static int unsup_NAL(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_a
 
 
 
+/**
+ * Version string report all needed info to rebuild the exact same library.
+ */
+#ifndef COMMIT_ID
+	#define COMMIT_ID "$Format:%h$"
+#endif
+#ifndef TARGET_TRIPLE
+	#define TARGET_TRIPLE "unknown"
+#endif
+#ifndef TARGET_CPU
+	#define TARGET_CPU "unknown"
+#endif
+#ifndef VARIANTS
+	#define VARIANTS "unknown"
+#endif
+#ifndef CFLAGS
+	#define CFLAGS "unknown"
+#endif
+#define VER_STR(x) VER_STR2(x)
+#define VER_STR2(x) #x
+#if defined(__EMSCRIPTEN__) && __has_include(<emscripten/version.h>)
+	#include <emscripten/version.h>
+	#define VER_COMPILER "emcc " VER_STR(__EMSCRIPTEN_major__) "." VER_STR(__EMSCRIPTEN_minor__) "." VER_STR(__EMSCRIPTEN_tiny__) " (" __VERSION__ ")"
+#elif defined(__clang__)
+	#define VER_COMPILER __VERSION__
+#elif defined(__GNUC__)
+	#define VER_COMPILER "GCC " __VERSION__
+#else
+	#define VER_COMPILER "unknown compiler"
+#endif
+#if SIMD == SSE
+	#define VER_SIMD "SSE"
+#elif SIMD == NEON
+	#define VER_SIMD "NEON"
+#elif SIMD == WASM
+	#define VER_SIMD "WASM"
+#elif SIMD == CLANG
+	#define VER_SIMD "CLANG"
+#elif SIMD == CBMC
+	#define VER_SIMD "CBMC"
+#else
+	#define VER_SIMD "NONE"
+#endif
+
+unsigned edge264_version(void) {
+	return EDGE264_VERSION_MAJOR << 16 | EDGE264_VERSION_MINOR << 8 | EDGE264_VERSION_PATCH;
+}
+
+const char *edge264_version_string(void) {
+	return VER_STR(EDGE264_VERSION_MAJOR) "." VER_STR(EDGE264_VERSION_MINOR) "." VER_STR(EDGE264_VERSION_PATCH) " (" COMMIT_ID "); "
+		VER_COMPILER "; " TARGET_TRIPLE " (" TARGET_CPU "); SIMD: " VER_SIMD
+		"; VARIANTS: " VARIANTS "; CFLAGS: " CFLAGS;
+}
+
+
+
 Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg, int log_mbs, Edge264AllocCb alloc_cb, Edge264FreeCb free_cb, void *alloc_arg) {
 	Edge264Decoder *dec = aligned_alloc(64, sizeof(*dec)); // maximal SIMD type alignment used in edge264
 	if (dec == NULL)

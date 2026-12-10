@@ -35,6 +35,10 @@
 extern "C" {
 #endif
 
+#define EDGE264_VERSION_MAJOR 1
+#define EDGE264_VERSION_MINOR 0
+#define EDGE264_VERSION_PATCH 0
+
 typedef struct Edge264Decoder Edge264Decoder;
 
 typedef int (*Edge264LogCb)(const char *str, void *log_arg);
@@ -62,6 +66,8 @@ typedef struct Edge264Frame {
 	int64_t display_poc; // monotonic display order (even across flushes), lower half is PicOrderCnt
 } Edge264Frame;
 
+unsigned edge264_version(void);
+const char *edge264_version_string(void);
 const uint8_t *edge264_find_start_code(const uint8_t *buf, const uint8_t *end, int four_byte);
 Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg, int log_mbs, Edge264AllocCb alloc_cb, Edge264FreeCb free_cb, void *alloc_arg);
 void edge264_flush(Edge264Decoder *dec);

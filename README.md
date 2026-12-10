@@ -199,6 +199,14 @@ int main(int argc, char *argv[]) {
 
 The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Calls on a given decoder must not be made concurrently from several threads.
 
+<code>unsigned <b>edge264_version</b>()</code>
+
+> Return the version of the library actually loaded, as `EDGE264_VERSION_MAJOR << 16 | EDGE264_VERSION_MINOR << 8 | EDGE264_VERSION_PATCH`, which may differ from the macros defined in `edge264.h` when linked dynamically.
+
+<code>const char * <b>edge264_version_string</b>()</code>
+
+> Return a static string fully describing the build (version, commit, compiler, target triple, target cpu, SIMD backend, VARIANTS, CFLAGS).
+
 <code>const uint8_t * <b>edge264_find_start_code</b>(buf, end, four_byte)</code>
 
 > Return a pointer to the next three or four byte (0)001 start code prefix, or `end` if not found.

@@ -77,9 +77,14 @@ FILES      ?= $(wildcard conformance/*/*.264)
 CBMC       ?= cbmc
 
 # ---- Version -----------------------------------------------------------------
-_MAJOR   := 1
-_MINOR   := 0
-_VERSION := $(_MAJOR).$(_MINOR)
+_version_of = $(shell sed -n 's/^[[:space:]]*.define[[:space:]][[:space:]]*EDGE264_VERSION_$(1)[[:space:]][[:space:]]*\([0-9][0-9]*\).*/\1/p' edge264.h)
+_MAJOR   := $(call _version_of,MAJOR)
+_MINOR   := $(call _version_of,MINOR)
+_PATCH   := $(call _version_of,PATCH)
+ifeq ($(and $(_MAJOR),$(_MINOR),$(_PATCH)),)
+  $(error cannot read EDGE264_VERSION_MAJOR/MINOR/PATCH from edge264.h (sed is needed))
+endif
+_VERSION := $(_MAJOR).$(_MINOR).$(_PATCH)
 
 # ---- OS detection -------------------------------------------------------
 # Windows has no uname; other systems return: Linux, Darwin
@@ -246,7 +251,7 @@ else ifeq ($(OS),android)
 else ifeq ($(OS),windows)
   override LIBFLAGS := -shared $(LDFLAGS) $(LIBFLAGS)
 else ifeq ($(OS),wasm)
-  override LIBFLAGS := -sEXPORTED_FUNCTIONS=_malloc,_free,_edge264_find_start_code,_edge264_alloc,_edge264_flush,_edge264_free,_edge264_decode_NAL,_edge264_get_frame,_edge264_return_frame $(LDFLAGS) $(LIBFLAGS)
+  override LIBFLAGS := -sEXPORTED_FUNCTIONS=_malloc,_free,_edge264_version,_edge264_version_string,_edge264_find_start_code,_edge264_alloc,_edge264_flush,_edge264_free,_edge264_decode_NAL,_edge264_get_frame,_edge264_return_frame $(LDFLAGS) $(LIBFLAGS)
 endif
 
 # ---- Linker flags for the executables ----------------------------------------
@@ -277,6 +282,22 @@ _RUNTIME_TESTS := \
   $(if $(_HAS_V2),-DHAS_X86_64_V2) \
   $(if $(_HAS_V3),-DHAS_X86_64_V3) \
   $(if $(_HAS_LOGS),-DHAS_LOGS)
+
+# ---- Build description for edge264_version_string ---------------------------
+_cstring = '"$(subst ','\'',$(subst ",\",$(subst \,\\,$(1))))"'
+_DEVNULL := $(if $(findstring windows,$(_HOSTOS)),nul,/dev/null)
+_COMMIT_ID := $(shell git rev-parse --short HEAD 2>$(_DEVNULL))
+_COMMIT_ID := $(_COMMIT_ID)$(if $(_COMMIT_ID),$(if $(shell git status --porcelain --untracked-files=no 2>$(_DEVNULL)),-dirty))
+_TARGET_TRIPLE := $(shell $(CC) $(CFLAGS) -dumpmachine 2>$(_DEVNULL))
+_TARGET_CPU := $(shell $(CC) $(CFLAGS) -\#\#\# -c -x c $(_DEVNULL) 2>&1 | sed -n 's/.*"-target-cpu" "\([^"]*\)".*/\1/p')
+ifeq ($(_TARGET_CPU),)
+  _TARGET_CPU := $(shell $(CC) $(CFLAGS) -Q --help=target 2>$(_DEVNULL) | sed -n 's/^[[:space:]]*-march=[[:space:]]*\([^[:space:]]*\).*/\1/p')
+endif
+_VERSION_DEFS := $(if $(_COMMIT_ID),-DCOMMIT_ID=$(call _cstring,$(_COMMIT_ID))) \
+  $(if $(_TARGET_TRIPLE),-DTARGET_TRIPLE=$(call _cstring,$(_TARGET_TRIPLE))) \
+  $(if $(_TARGET_CPU),-DTARGET_CPU=$(call _cstring,$(_TARGET_CPU))) \
+  -DVARIANTS=$(call _cstring,$(VARIANTS)) \
+  -DCFLAGS=$(call _cstring,$(strip $(CPPFLAGS) $(CFLAGS) $(OBJFLAGS)))
 
 # ---- Verbose mode ------------------------------------------------------------
 Q = $(if $(findstring yes,$(V)),,@)
@@ -309,9 +330,9 @@ edge264_test$(_EXE): src/edge264_test.c edge264.h src/edge264_internal.h $(_LIBN
 	$(Q)$(CCLD) src/edge264_test.c $(CPPFLAGS) $(CFLAGS) $(EXEFLAGS) -o $@
 
 # ---- Object files ------------------------------------------------------------
-edge264.o: edge264.h src/*
+edge264.o: edge264.h src/* $(wildcard .git/index)
 	$(call check_cmd,CC)
-	$(Q)$(CC) src/edge264.c -c $(CPPFLAGS) $(CFLAGS) $(OBJFLAGS) $(_RUNTIME_TESTS) -o $@
+	$(Q)$(CC) src/edge264.c -c $(CPPFLAGS) $(CFLAGS) $(OBJFLAGS) $(_RUNTIME_TESTS) $(_VERSION_DEFS) -o $@
 
 edge264_v2.o: edge264.h src/*
 	$(Q)$(CC) src/edge264.c -c $(CPPFLAGS) $(CFLAGS) $(OBJFLAGS) -DVARIANT=X86_64_V2 -march=x86-64-v2 "-DADD_VARIANT(f)=f##_v2" -o $@

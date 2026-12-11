@@ -273,7 +273,7 @@ static void ASNAME(Edge264Context_fields)(const Edge264Context *ctx, int decodin
 		ASALL((ctx->tC0_v[i] >= set8(-1)) & (ctx->tC0_v[i] <= set8(25)));
 	
 	// logging context
-	// no constraint on log_base_us, log_cb and log_arg
+	// no constraint on log_base_us
 	ASCHECK(ctx->log_indent != NULL);
 	// no constraint on log_pos (snprintf may push it past sizeof(log_buf) to signal truncation) and log_buf
 }

@@ -369,7 +369,7 @@ typedef struct Edge264Context {
 	// Logging context
 	uint64_t log_base_us; // timestamp of decoder initialization
 	Edge264LogCb log_cb;
-	void *log_arg;
+	void *log_ctx;
 	const char *log_indent;
 	uint16_t log_pos; // next writing position in log_buf
 	char log_buf[4096];
@@ -417,7 +417,7 @@ typedef struct {
  * This structure stores all variables scoped to the entire stream.
  * 
  * These fields are divided in four scopes, from outermost to innermost:
- * _ decoder: from edge264_alloc to edge264_free, spanning all sequences
+ * _ decoder: from edge264_open to edge264_close, spanning all sequences
  * _ sequence: reinits at each flush, end of buffer, end of sequence NAL, or
  *   change of frame format in SPS
  * _ GOP: splits at an IDR frame or after a frame with mmco5
@@ -470,7 +470,6 @@ typedef int (*Parser)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_
 typedef struct Edge264Decoder {
 	// decoder scope
 	Edge264GetBits gb; // must be first in the struct to use the same pointer for bitstream functions
-	int8_t n_threads; // 0 to disable multithreading
 	int8_t shutdown; // 0..1, set to order worker threads to exit
 	int8_t nal_ref_idc; // 2 significant bits, value for the current NAL
 	int8_t nal_unit_type; // 5 significant bits, value for the current NAL
@@ -481,9 +480,6 @@ typedef struct Edge264Decoder {
 	int32_t poc_msb; // upper 32 bits of 64-bit POCs, incremented at each GOP
 	int32_t plane_size_Y;
 	int32_t plane_size_C;
-	Edge264AllocCb alloc_cb;
-	Edge264FreeCb free_cb;
-	void *alloc_arg;
 	Parser parse_nal_unit[32];
 	Edge264PicParameterSet *PPS; // [pic_parameter_set_id], grown in powers of 2
 	void *(*worker_loop)(void *);
@@ -501,11 +497,10 @@ typedef struct Edge264Decoder {
 	volatile union { uint64_t task_dependencies[16]; u64x2 task_dependencies_v[8]; }; // frames on which each task depends to start
 	union { int8_t taskPics[16]; i8x16 taskPics_v; }; // values of currPic for each task
 	Edge264Task tasks[16];
+	Edge264Settings set;
 	Edge264SeqParameterSet sps[2]; // [view]
 	Edge264Frame out; // frame format, changed along with the fields below only by set_frame_format
 	uint64_t log_base_us; // timestamp of decoder initialization
-	Edge264LogCb log_cb;
-	void *log_arg;
 	uint16_t log_pos; // next writing position in log_buf
 	char log_buf[9416];
 	
@@ -1483,7 +1478,7 @@ static const char *ret_to_str(int ret) {
 	static noinline int print_dec(Edge264Decoder *dec, const char *suffix, int ret) {
 		log_dec(dec, suffix, ret_to_str(ret));
 		dec->log_pos = 0;
-		dec->log_cb(dec->log_buf, dec->log_arg);
+		dec->set.log_cb(dec->set.log_ctx, dec->log_buf);
 		return ret;
 	}
 	#define log_mb(ctx, ...) {\
@@ -1491,7 +1486,7 @@ static const char *ret_to_str(int ret) {
 			ctx->log_pos += snprintf(ctx->log_buf + ctx->log_pos, sizeof(ctx->log_buf) - ctx->log_pos, __VA_ARGS__);}
 	static inline int print_mb(Edge264Context *ctx) {
 		ctx->log_pos = 0;
-		ctx->log_cb(ctx->log_buf, ctx->log_arg);
+		ctx->log_cb(ctx->log_ctx, ctx->log_buf);
 		return 0;
 	}
 #else

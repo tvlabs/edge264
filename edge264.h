@@ -47,12 +47,33 @@ extern "C" {
 #define EDGE264_VERSION_MINOR 0
 #define EDGE264_VERSION_PATCH 0
 
+#define EDGE264_SET_NONALCOPY (1 << 0)
+#define EDGE264_SET_NOREORDER (1 << 1)
+
 typedef struct Edge264Decoder Edge264Decoder;
 
-typedef int (*Edge264LogCb)(const char *str, void *log_arg);
+typedef void (*Edge264LogCb)(void *log_ctx, const char *str);
+typedef void (*Edge264NalCb)(void *nal_ctx, const uint8_t *buf, int ret);
 typedef void (*Edge264UnrefCb)(int ret, void *unref_arg);
-typedef void (*Edge264AllocCb)(void **samples, unsigned samples_size, void **mbs, unsigned mbs_size, int errno_on_fail, void *alloc_arg);
-typedef void (*Edge264FreeCb)(void *samples, void *mbs, void *alloc_arg);
+typedef void (*Edge264AllocCb)(void **samples, unsigned samples_size, void **mbs, unsigned mbs_size, int errno_on_fail, void *alloc_ctx);
+typedef void (*Edge264FreeCb)(void *samples, void *mbs, void *alloc_ctx);
+
+typedef struct Edge264Settings {
+	Edge264LogCb log_cb; // receives one YAML block per header/SEI/macroblock
+	                     // called from main thread except for macroblocks in multithreading
+	void *log_ctx;
+	Edge264NalCb nal_cb; // not used yet
+	void *nal_ctx;
+	Edge264AllocCb alloc_cb; // called on main thread to request new frame buffer
+	Edge264FreeCb free_cb; // called on main thread to give back frame buffer
+	void *alloc_ctx;
+	uint32_t flags; // EDGE264_SET_* flags
+	uint8_t n_threads; // 0: auto, 1: decode on calling thread, 2..16: decode on worker threads
+	uint8_t max_level; // hard limit on memory (e.g. 480p=31, 720p=32, 1080p=42, 4K=52)
+	uint8_t min_reorder_depth; // 0..16, min acceptable latency (improves threading)
+	uint8_t log_verbosity; // 0: none, 1: short, 2: also SEI, 3: also headers, 4: also macroblocks
+	uint8_t reserved[32]; // 0
+} Edge264Settings;
 
 typedef struct Edge264Frame {
 	const uint8_t *samples[3]; // Y/Cb/Cr planes
@@ -77,9 +98,9 @@ typedef struct Edge264Frame {
 EDGE264_API unsigned edge264_version(void);
 EDGE264_API const char *edge264_version_string(void);
 EDGE264_API const uint8_t *edge264_find_start_code(const uint8_t *buf, const uint8_t *end, int four_byte);
-EDGE264_API Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg, int log_mbs, Edge264AllocCb alloc_cb, Edge264FreeCb free_cb, void *alloc_arg);
+EDGE264_API int edge264_open(Edge264Decoder **dec, const Edge264Settings *s);
+EDGE264_API void edge264_close(Edge264Decoder **dec);
 EDGE264_API void edge264_flush(Edge264Decoder *dec);
-EDGE264_API void edge264_free(Edge264Decoder **pdec);
 EDGE264_API int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *end, Edge264UnrefCb unref_cb, void *unref_arg);
 EDGE264_API int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out, int borrow);
 EDGE264_API void edge264_return_frame(Edge264Decoder *dec, uintptr_t return_arg);

@@ -77,12 +77,12 @@ const uint8_t *edge264_find_start_code(
 
 
 
-static void internal_alloc(void **samples, unsigned samples_size, void **mbs, unsigned mbs_size, int errno_on_fail, void *alloc_arg) {
+static void internal_alloc(void **samples, unsigned samples_size, void **mbs, unsigned mbs_size, int errno_on_fail, void *alloc_ctx) {
 	*samples = aligned_alloc(16, samples_size + mbs_size);
 	*mbs = *samples + samples_size;
 }
 
-static void internal_free(void *samples, void *mbs, void *alloc_arg) {
+static void internal_free(void *samples, void *mbs, void *alloc_ctx) {
 	aligned_free(samples);
 }
 
@@ -161,13 +161,34 @@ const char *edge264_version_string(void) {
 
 
 
-Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg, int log_mbs, Edge264AllocCb alloc_cb, Edge264FreeCb free_cb, void *alloc_arg) {
+int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
+	if (pdec == NULL)
+		return EINVAL;
+	*pdec = NULL;
 	Edge264Decoder *dec = aligned_alloc(64, sizeof(*dec)); // maximal SIMD type alignment used in edge264
 	if (dec == NULL)
-		return NULL;
+		return ENOMEM;
 	memset(dec, 0, sizeof(*dec));
+	if (settings != NULL)
+		dec->set = *settings;
+	int reserved = 0;
+	for (int i = 0; i < sizeof(dec->set.reserved); i++)
+		reserved |= dec->set.reserved[i];
+	if (reserved || dec->set.flags & ~(EDGE264_SET_NONALCOPY | EDGE264_SET_NOREORDER) || dec->set.n_threads > 16 ||
+		dec->set.min_reorder_depth > (dec->set.flags & EDGE264_SET_NOREORDER ? 0 : 16) || dec->set.log_verbosity > 4)
+		return aligned_free(dec), EINVAL;
+	#ifndef HAS_LOGS
+		if (dec->set.log_verbosity >= 2)
+			return aligned_free(dec), ENOTSUP;
+	#endif
+	if (dec->set.log_verbosity < 2) // verbosity 1 logs nothing yet
+		dec->set.log_cb = NULL;
+	if (dec->set.alloc_cb == NULL || dec->set.free_cb == NULL) {
+		dec->set.alloc_cb = internal_alloc;
+		dec->set.free_cb = internal_free;
+	}
 	if (!(dec->PPS = aligned_alloc(16, sizeof(*dec->PPS))))
-		return aligned_free(dec), NULL;
+		return aligned_free(dec), ENOMEM;
 	memset(dec->PPS, 0, sizeof(*dec->PPS));
 	dec->log_base_us = get_relative_time_us();
 	dec->au.currPic[0] = dec->au.currPic[1] = -1;
@@ -179,12 +200,6 @@ Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg,
 	dec->frame_top_poc = dec->frame_bottom_poc = INT64_MIN;
 	dec->last_output_poc = INT64_MIN;
 	dec->taskPics_v = set8(-1);
-	dec->n_threads = n_threads;
-	dec->alloc_cb = alloc_cb && free_cb ? alloc_cb : internal_alloc;
-	dec->free_cb = alloc_cb && free_cb ? free_cb : internal_free;
-	dec->alloc_arg = alloc_arg;
-	dec->log_cb = log_cb;
-	dec->log_arg = log_arg;
 	
 	// select parser functions based on CPU capabilities and logs mode
 	dec->worker_loop = ADD_VARIANT(edge264_worker_loop);
@@ -232,7 +247,7 @@ Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg,
 		}
 	#endif
 	#ifdef HAS_LOGS
-		if (log_cb) {
+		if (dec->set.log_cb) {
 			for (int i = 0; i < 32; i++)
 				dec->parse_nal_unit[i] = i < 24 ? edge264_unsup_NAL_log : edge264_ignore_NAL_log;
 			dec->parse_nal_unit[1] = dec->parse_nal_unit[5] = edge264_parse_slice_layer_without_partitioning_log;
@@ -243,37 +258,33 @@ Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg,
 			dec->parse_nal_unit[10] = edge264_parse_end_of_sequence_log;
 			dec->parse_nal_unit[11] = dec->parse_nal_unit[12] = edge264_ignore_NAL_log;
 			dec->parse_nal_unit[14] = dec->parse_nal_unit[20] = edge264_parse_nal_unit_header_extension_log;
-			if (log_mbs)
+			if (dec->set.log_verbosity >= 4)
 				dec->worker_loop = edge264_worker_loop_log;
 		}
-	#else
-		if (log_cb)
-			return aligned_free(dec->PPS), aligned_free(dec), NULL;
 	#endif
 	
 	// get the number of logical cores if requested
-	if (n_threads < 0) {
+	if (dec->set.n_threads == 0) {
 		#ifdef _WIN32
 			int n_cpus = atoi(getenv("NUMBER_OF_PROCESSORS"));
 		#else
 			int n_cpus = sysconf(_SC_NPROCESSORS_ONLN);
 		#endif
-		dec->n_threads = n_threads = mins(n_cpus, 16);
+		dec->set.n_threads = clip3(1, 16, n_cpus);
 	}
 	
 	// if multithreading is disabled we are done, otherwise initialize all
-	if (n_threads == 0)
-		return dec;
+	if (dec->set.n_threads == 1)
+		return *pdec = dec, 0;
 	if (pthread_mutex_init(&dec->lock, NULL) == 0) {
 		if (pthread_cond_init(&dec->task_ready, NULL) == 0) {
 			if (pthread_cond_init(&dec->task_progress, NULL) == 0) {
 				if (pthread_cond_init(&dec->task_complete, NULL) == 0) {
 					int i = 0;
-					while (i < n_threads && pthread_create(&dec->threads[i], NULL, dec->worker_loop, (void *)((uintptr_t)dec + i)) == 0)
+					while (i < dec->set.n_threads && pthread_create(&dec->threads[i], NULL, dec->worker_loop, (void *)((uintptr_t)dec + i)) == 0)
 						i++;
-					if (i == n_threads) {
-						return dec;
-					}
+					if (i == dec->set.n_threads)
+						return *pdec = dec, 0;
 					join_threads(dec, i);
 					pthread_cond_destroy(&dec->task_complete);
 				}
@@ -285,7 +296,7 @@ Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg,
 	}
 	aligned_free(dec->PPS);
 	aligned_free(dec);
-	return NULL;
+	return ENOMEM;
 }
 
 
@@ -293,23 +304,23 @@ Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg,
 void edge264_flush(Edge264Decoder *dec) {
 	if (dec == NULL)
 		return;
-	if (dec->n_threads)
+	if (dec->set.n_threads > 1)
 		pthread_mutex_lock(&dec->lock);
 	dec->to_get_frames = dec->output_frames = 0; // discard all frames rather than outputting them
 	dec->frame_top_poc = INT64_MIN; // and skip end_access_unit
 	new_sequence(dec);
-	if (dec->n_threads)
+	if (dec->set.n_threads > 1)
 		pthread_mutex_unlock(&dec->lock);
 }
 
 
 
-void edge264_free(Edge264Decoder **pdec) {
+void edge264_close(Edge264Decoder **pdec) {
 	Edge264Decoder *dec;
 	if (pdec != NULL && (dec = *pdec) != NULL) {
 		*pdec = NULL;
-		if (dec->n_threads) {
-			join_threads(dec, dec->n_threads);
+		if (dec->set.n_threads > 1) {
+			join_threads(dec, dec->set.n_threads);
 			pthread_mutex_destroy(&dec->lock);
 			pthread_cond_destroy(&dec->task_ready);
 			pthread_cond_destroy(&dec->task_progress);
@@ -317,7 +328,7 @@ void edge264_free(Edge264Decoder **pdec) {
 		}
 		for (int i = 0; i < 64; i++) {
 			if (dec->samples_buffers[i] != NULL)
-				dec->free_cb(dec->samples_buffers[i], dec->mb_buffers[i], dec->alloc_arg);
+				dec->set.free_cb(dec->samples_buffers[i], dec->mb_buffers[i], dec->set.alloc_ctx);
 		}
 		aligned_free(dec->PPS);
 		aligned_free(dec);
@@ -354,13 +365,13 @@ int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *e
 	// initial checks before parsing
 	if (dec == NULL || buf == NULL)
 		return EINVAL;
-	if (dec->n_threads)
+	if (dec->set.n_threads > 1)
 		pthread_mutex_lock(&dec->lock);
 	
 	// reset sequence at the end of buffer
 	if (__builtin_expect(buf >= end, 0)) {
 		int ret = new_sequence(dec);
-		if (dec->n_threads)
+		if (dec->set.n_threads > 1)
 			pthread_mutex_unlock(&dec->lock);
 		return ret ?: ENODATA;
 	}
@@ -376,7 +387,7 @@ int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *e
 	dec->gb.msb_cache = dec->gb.msb_cache << 8 | 1 << 7;
 	refill(&dec->gb, 0);
 	Parser parser = dec->parse_nal_unit[dec->nal_unit_type];
-	if (dec->log_cb) {
+	if (dec->set.log_cb) {
 		dec->log_pos = snprintf(dec->log_buf, sizeof(dec->log_buf),
 			"\n- nal_ref_idc: %u\n"
 			"  nal_unit_type: %u # %s%s\n",
@@ -397,7 +408,7 @@ int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *e
 	// on non-slice successful return we release the NAL buffer
 	if (unref_cb && ret == 0 && !(0x100022 & 1 << dec->nal_unit_type)) // 1, 5 or 20
 		unref_cb(ret, unref_arg);
-	if (dec->n_threads)
+	if (dec->set.n_threads > 1)
 		pthread_mutex_unlock(&dec->lock);
 	return ret;
 }
@@ -407,7 +418,7 @@ int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *e
 int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out, int borrow) {
 	if (dec == NULL || out == NULL)
 		return EINVAL;
-	if (dec->n_threads)
+	if (dec->set.n_threads > 1)
 		pthread_mutex_lock(&dec->lock);
 
 	// find lowest to-output POC, excluding current frame, and dropping out-of-order frames
@@ -472,7 +483,7 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out, int borrow) {
 		if (!borrow)
 			dec->output_frames &= ~(1ull << pic0 | 1ull << pic1);
 	}
-	if (dec->n_threads)
+	if (dec->set.n_threads > 1)
 		pthread_mutex_unlock(&dec->lock);
 	return res;
 }

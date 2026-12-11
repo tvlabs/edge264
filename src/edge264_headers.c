@@ -62,7 +62,7 @@ static int alloc_frame(Edge264Decoder *dec, int id) {
 	int mbs = (dec->sps[0].pic_width_in_mbs + 1) * dec->sps[0].pic_height_in_mbs - 1;
 	unsigned samples_size = dec->plane_size_Y + dec->plane_size_C + 16; // plus margin for overreads
 	unsigned mbs_size = sizeof(Edge264Macroblock) * mbs;
-	dec->alloc_cb((void **)&dec->samples_buffers[id], samples_size, (void **)&dec->mb_buffers[id], mbs_size, errno_on_fail, dec->alloc_arg);
+	dec->set.alloc_cb((void **)&dec->samples_buffers[id], samples_size, (void **)&dec->mb_buffers[id], mbs_size, errno_on_fail, dec->set.alloc_ctx);
 	Edge264Macroblock *m = dec->mb_buffers[id];
 	if (dec->samples_buffers[id] && m) {
 		memset(dec->samples_buffers[id], 128, samples_size);
@@ -70,7 +70,7 @@ static int alloc_frame(Edge264Decoder *dec, int id) {
 			m[j] = unavail_mb;
 		return 0;
 	} else {
-		dec->free_cb(dec->samples_buffers[id], m, dec->alloc_arg);
+		dec->set.free_cb(dec->samples_buffers[id], m, dec->set.alloc_ctx);
 		dec->samples_buffers[id] = NULL;
 		dec->mb_buffers[id] = NULL;
 		return errno_on_fail;
@@ -445,11 +445,11 @@ static void recover_frame(Edge264Decoder *dec, int currPic) {
 void *ADD_VARIANT(edge264_worker_loop)(void *arg) {
 	Edge264Context c;
 	c.d = (void *)((uintptr_t)arg & -16);
-	c.thread_id = c.d->n_threads ? (uintptr_t)arg & 15 : -1;
+	c.thread_id = c.d->set.n_threads > 1 ? (uintptr_t)arg & 15 : -1;
 	c.log_base_us = c.d->log_base_us;
-	c.log_cb = c.d->log_cb;
-	c.log_arg = c.d->log_arg;
-	c.log_indent = c.d->n_threads ? "  " : "    ";
+	c.log_cb = c.d->set.log_cb;
+	c.log_ctx = c.d->set.log_ctx;
+	c.log_indent = c.d->set.n_threads > 1 ? "  " : "    ";
 	c.log_pos = 0;
 	c.samples_mb[0] = c.samples_mb[1] = c.samples_mb[2] = NULL;
 	c._mb = NULL, c._mbA = c._mbB = c._mbC = c._mbD = c.mbCol = NULL;
@@ -540,7 +540,7 @@ void *ADD_VARIANT(edge264_worker_loop)(void *arg) {
 				"  decoding_end_us: %llu\n"
 				"  slice_result: %s\n",
 				c.thread_id, c.t.FrameId, c.t.first_mb_in_slice, approx_byte_size, clock_start, clock_end, ret_to_str(ret));
-			c.log_cb(c.log_buf, c.log_arg);
+			c.log_cb(c.log_ctx, c.log_buf);
 		}
 		
 		// if multi-threaded, check if we are the last task to touch this frame and ensure it is complete
@@ -731,7 +731,7 @@ static int end_access_unit(Edge264Decoder *dec, uint64_t reserved) {
 			continue;
 		}
 		// FIXME conceal with threads
-		if (dec->next_deblock_addr[pic] != INT_MAX && dec->n_threads == 0)
+		if (dec->next_deblock_addr[pic] != INT_MAX && dec->set.n_threads == 1)
 			recover_frame(dec, pic);
 		if (dec->au.is_curr_ref[view_id]) {
 			dec->PrevRefFrameNum[view_id] = dec->FrameNums[pic];
@@ -1548,7 +1548,7 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 	log_dpb(dec);
 	
 	// prepare the task and signal it
-	if (au.view_id && dec->au.currPic[0] >= 0 && dec->next_deblock_addr[dec->au.currPic[0]] != INT_MAX && dec->n_threads == 0 && (refs_to_mask(t) >> dec->au.currPic[0] & 1))
+	if (au.view_id && dec->au.currPic[0] >= 0 && dec->next_deblock_addr[dec->au.currPic[0]] != INT_MAX && dec->set.n_threads == 1 && (refs_to_mask(t) >> dec->au.currPic[0] & 1))
 		recover_frame(dec, dec->au.currPic[0]);
 	initialize_task(dec, sps, t, pic);
 	int task_id = t - dec->tasks;
@@ -1558,10 +1558,10 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 	// FIXME check against dependencies on non-reference slots
 	dec->ready_tasks |= ((dec->task_dependencies[task_id] & ~ready_frames(dec)) == 0) << task_id;
 	dec->taskPics[task_id] = pic;
-	ret = print_dec(dec, dec->n_threads || dec->worker_loop != edge264_worker_loop_log ?
+	ret = print_dec(dec, dec->set.n_threads > 1 || dec->worker_loop != edge264_worker_loop_log ?
 		"  decode_NAL_result: %s\n" : t->pps.entropy_coding_mode_flag ?
 		"  macroblocks_cabac:\n" : "  macroblocks_cavlc:\n", 0);
-	if (dec->n_threads) {
+	if (dec->set.n_threads > 1) {
 		pthread_cond_signal(&dec->task_ready);
 	} else {
 		dec->worker_loop(dec);
@@ -2100,7 +2100,7 @@ static void set_frame_format(Edge264Decoder *dec, const Edge264SeqParameterSet *
 	dec->frame_flip_bits = 0;
 	for (int i = 0; i < 64; i++) {
 		if (dec->samples_buffers[i] != NULL) {
-			dec->free_cb(dec->samples_buffers[i], dec->mb_buffers[i], dec->alloc_arg);
+			dec->set.free_cb(dec->samples_buffers[i], dec->mb_buffers[i], dec->set.alloc_ctx);
 			dec->samples_buffers[i] = NULL;
 			dec->mb_buffers[i] = NULL;
 		}

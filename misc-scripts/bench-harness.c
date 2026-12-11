@@ -4,7 +4,7 @@
  *
  * Usage: bench-harness file.264 [-c] [-t threads]
  * Loads the whole file in memory first, then decodes it (single-threaded by
- * default, -t is passed to edge264_alloc) and prints one line "frames=N
+ * default, -t is 0 for none or -1 for one per CPU, as edge264_alloc took) and prints one line "frames=N
  * cpu_ns=T proc_ns=T wall_ns=T rss_kb=M res=R", where cpu_ns is the CPU time of
  * the calling thread in edge264 calls only, and proc_ns the CPU time of all
  * threads during decoding. With -c it also prints the CRC-32C of all output
@@ -54,9 +54,15 @@ int main(int argc, char *argv[]) {
 	memset(buf + size, 0, 16);
 	const uint8_t *end0 = buf + size;
 
-	Edge264Decoder *dec = edge264_alloc(n_threads, NULL, NULL, 0, NULL, NULL, NULL);
-	if (dec == NULL) {
-		fprintf(stderr, "edge264_alloc failed\n");
+	#ifdef EDGE264_SET_NONALCOPY // edge264_open since 1.0 API step 4
+		Edge264Settings s = {.n_threads = n_threads == 0 ? 1 : n_threads < 0 ? 0 : n_threads};
+		Edge264Decoder *dec;
+		if (edge264_open(&dec, &s)) {
+	#else
+		Edge264Decoder *dec = edge264_alloc(n_threads, NULL, NULL, 0, NULL, NULL, NULL);
+		if (dec == NULL) {
+	#endif
+		fprintf(stderr, "cannot open decoder\n");
 		return 2;
 	}
 	Edge264Frame out;
@@ -82,7 +88,11 @@ int main(int argc, char *argv[]) {
 			nal = end + 3;
 	} while (res == 0 || res == ENOBUFS);
 	int64_t wall = now_ns(CLOCK_MONOTONIC) - wall0;
-	edge264_free(&dec);
+	#ifdef EDGE264_SET_NONALCOPY
+		edge264_close(&dec);
+	#else
+		edge264_free(&dec);
+	#endif
 	int64_t proc = now_ns(CLOCK_PROCESS_CPUTIME_ID) - proc0;
 
 	struct rusage ru;

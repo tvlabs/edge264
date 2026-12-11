@@ -41,13 +41,17 @@ static int check_yuv;
 
 #define PASSERT(cond, prefix) { if (!(cond)) { perror(prefix); exit(1); } }
 #define ASSERT(cond, msg, ...) { if (!(cond)) { printf(RED msg RESET, ##__VA_ARGS__); exit(1); } }
-static int log_pass(const char *str, void *_) { return 0; }
-static int log_print(const char *str) { fputs(str, stdout); return 0; }
-static int log_max(const char *str, void *_) {
+static void log_pass(void *_, const char *str) {}
+static void log_print(void *_, const char *str) { fputs(str, stdout); }
+static void log_max(void *_, const char *str) {
 	ASSERT(strlen(str) + 1 == sizeof(((Edge264Decoder *)0)->log_buf),
 		"max-logs: log length (%zd) differs from log_buf size (%zu)\n",
 		strlen(str) + 1, sizeof(((Edge264Decoder *)0)->log_buf));
-	return 0;
+}
+static Edge264Decoder *open_decoder(Edge264LogCb log_cb) {
+	Edge264Settings s = {.n_threads = 1, .log_cb = log_cb, .log_verbosity = log_cb ? 3 : 0};
+	Edge264Decoder *d;
+	return edge264_open(&d, &s) ? NULL : d;
 }
 
 static void assert_block(const char *name, size_t pstride, const uint8_t *p, int w, int h, const uint8_t *q) {
@@ -162,11 +166,11 @@ static void test_page_boundaries() {
 		PASSERT(!mprotect(page, pagesize, PROT_READ), NULL);
 	#endif
 	edge264_find_start_code(page, page + filesize, 1);
-	Edge264Decoder *d = edge264_alloc(0, NULL, NULL, 0, NULL, NULL, NULL);
+	Edge264Decoder *d = open_decoder(NULL);
 	ASSERT(d != NULL, "page-boundaries: cannot allocate decoder\n");
 	parse_NALs(d, "page-boundaries", page, page + filesize, (uint8_t[]){0, ENODATA});
 	parse_NALs(d, "page-boundaries", page + pagesize - filesize, page + pagesize, (uint8_t[]){0, ENODATA});
-	edge264_free(&d);
+	edge264_close(&d);
 	fclose(f);
 	
 	// Intra boundaries
@@ -475,7 +479,7 @@ static void test(const char *name, Edge264LogCb log_cb, uint32_t target) {
 	const uint8_t *end = m + file_size;
 	const uint8_t *nal = edge264_find_start_code(m, end, 0) + 3; // skip the [0]001 delimiter
 
-	Edge264Decoder *d = edge264_alloc(0, log_cb, NULL, 0, NULL, NULL, NULL);
+	Edge264Decoder *d = open_decoder(log_cb);
 	ASSERT(d != NULL, "%s: cannot allocate decoder\n", name);
 	uint32_t crc = 0xffffffff;
 	Edge264Frame out;
@@ -497,7 +501,7 @@ static void test(const char *name, Edge264LogCb log_cb, uint32_t target) {
 			}
 		} while (got == 0);
 	}
-	edge264_free(&d);
+	edge264_close(&d);
 	unmap_file(m, file_size);
 	for (int i = 0; i < 2; i++)
 		if (yuv[i] != NULL)

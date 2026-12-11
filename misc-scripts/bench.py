@@ -284,7 +284,7 @@ def run(args):
 def main():
 	p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 	p.add_argument("revs", nargs="*", default=["."], help="revisions to benchmark, the first one being the baseline (default: the working tree)")
-	p.add_argument("--threads", type=lambda x: [int(t) for t in x.split(",")], default=[0], help="comma-separated thread counts given to edge264_alloc (default 0, -1 for one per CPU)")
+	p.add_argument("--threads", type=lambda x: [int(t) for t in x.split(",")], default=[0], help="comma-separated worker thread counts (default 0 for none, -1 for one per CPU)")
 	p.add_argument("--streams", help="comma-separated stream ids (default: all)")
 	p.add_argument("--minutes", type=float, help="time budget including builds (default 5 per run)")
 	p.add_argument("--precision", type=float, default=0.25, help="stop early when the weighted 95%% CI half-width is below this (%%, default 0.25)")

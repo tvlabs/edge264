@@ -169,8 +169,10 @@ int main(int argc, char *argv[]) {
 	uint8_t *buf = mmap(NULL, st.st_size, PROT_READ, MAP_SHARED, fd, 0);
 	const uint8_t *nal = buf + 3 + (buf[2] == 0); // skip the [0]001 delimiter
 	const uint8_t *end = buf + st.st_size;
-	// no worker threads (multithreading is experimental), no logs, auto allocs
-	Edge264Decoder *dec = edge264_alloc(0, NULL, NULL, 0, NULL, NULL, NULL);
+	Edge264Settings s = {.n_threads = 1}; // no worker threads (multithreading is experimental), no logs, auto allocs
+	Edge264Decoder *dec;
+	if (edge264_open(&dec, &s))
+		return 1;
 	Edge264Frame frm;
 	int res;
 	do {
@@ -187,7 +189,7 @@ int main(int argc, char *argv[]) {
 		if (res != ENOBUFS)
 			nal = start_code < end ? start_code + 3 : end; // at the end, an empty NAL flushes all frames
 	} while (res != ENODATA && res != EINVAL && res != ENOMEM); // skip unsupported or invalid NALs
-	edge264_free(&dec);
+	edge264_close(&dec);
 	munmap(buf, st.st_size);
 	close(fd);
 	return 0;
@@ -214,16 +216,45 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > * `const uint8_t * end` - first invalid byte past the buffer that stops the search
 > * `int four_byte` - if 0 seek a 001 prefix, otherwise seek a 0001
 
-<code>Edge264Decoder * <b>edge264_alloc</b>(n_threads, log_cb, log_arg, log_mbs, alloc_cb, free_cb, alloc_arg)</code>
+<code>int <b>edge264_open</b>(dec, s)</code>
 
 > Allocate and initialize a decoding context.
-> * `int n_threads` - number of background worker threads, with 0 to disable multithreading and -1 to detect the number of logical cores at runtime (multithreading is experimental until 1.0, use 0 for now)
-> * `int (* log_cb)(const char * str, void * log_arg)` (`Edge264LogCb`) - if not NULL, a `fputs`-compatible function pointer that `edge264_decode_NAL` will call to log every header, SEI or macroblock (its return value is ignored), called from the same thread except for macroblocks in multithreaded decoding. It requires the library to be built with the `logs` variant, otherwise `edge264_alloc` will return NULL
-> * `void * log_arg` - custom value passed to `log_cb`
-> * `int log_mbs` - set to 1 to enable the logging of macroblocks
-> * `void (* alloc_cb)(void ** samples, unsigned samples_size, void ** mbs, unsigned mbs_size, int errno_on_fail, void * alloc_arg)` (`Edge264AllocCb`) - if not NULL, a function pointer that `edge264_decode_NAL` will call (on the same thread) instead of malloc to request allocation of samples and macroblock buffers for a frame (`errno_on_fail` is ENOMEM for mandatory allocations, or ENOBUFS for allocations that may be skipped to save memory but reduce playback smoothness)
-> * `void (* free_cb)(void * samples, void * mbs, void * alloc_arg)` (`Edge264FreeCb`) - if not NULL, a function pointer that `edge264_decode_NAL` and `edge264_free` will call (on the same thread) to free buffers allocated through `alloc_cb` (`alloc_cb` and `free_cb` are only used if both are non-NULL)
-> * `void * alloc_arg` - custom value passed to `alloc_cb` and `free_cb`
+> * `Edge264Decoder ** dec` - receives the decoding context, or NULL on failure
+> * `const Edge264Settings * s` - NULL for all defaults, otherwise an initialized settings structure (default values are always 0/NULL)
+
+> Return codes:
+> * `0` - success
+> * `EINVAL` - `dec == NULL`, or an out-of-range field
+> * `ENOTSUP` - `log_verbosity >= 2` while the library was built without the `logs` variant
+> * `ENOMEM` - the allocation of the context or the creation of worker threads failed
+
+> ```c
+> #define EDGE264_SET_NONALCOPY (1 << 0)
+> #define EDGE264_SET_NOREORDER (1 << 1)
+> 
+> typedef void (*Edge264LogCb)(void *log_ctx, const char *str);
+> typedef void (*Edge264NalCb)(void *nal_ctx, const uint8_t *buf, int ret);
+> typedef void (*Edge264UnrefCb)(int ret, void *unref_arg);
+> typedef void (*Edge264AllocCb)(void **samples, unsigned samples_size, void **mbs, unsigned mbs_size, int errno_on_fail, void *alloc_ctx);
+> typedef void (*Edge264FreeCb)(void *samples, void *mbs, void *alloc_ctx);
+> 
+> typedef struct Edge264Settings {
+> 	Edge264LogCb log_cb; // receives one YAML block per header/SEI/macroblock
+> 	                     // called from main thread except for macroblocks in multithreading
+> 	void *log_ctx;
+> 	Edge264NalCb nal_cb; // not used yet
+> 	void *nal_ctx;
+> 	Edge264AllocCb alloc_cb; // called on main thread to request new frame buffer
+> 	Edge264FreeCb free_cb; // called on main thread to give back frame buffer
+> 	void *alloc_ctx;
+> 	uint32_t flags; // EDGE264_SET_* flags
+> 	uint8_t n_threads; // 0: auto, 1: decode on calling thread, 2..16: decode on worker threads
+> 	uint8_t max_level; // hard limit on memory (e.g. 480p=31, 720p=32, 1080p=42, 4K=52)
+> 	uint8_t min_reorder_depth; // 0..16, min acceptable latency (improves threading)
+> 	uint8_t log_verbosity; // 0: none, 1: short, 2: also SEI, 3: also headers, 4: also macroblocks
+> 	uint8_t reserved[32]; // 0
+> } Edge264Settings;
+> ```
 
 <code>int <b>edge264_decode_NAL</b>(dec, buf, end, unref_cb, unref_arg)</code>
 
@@ -290,10 +321,10 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > For use when seeking, stop all background processing, flush all delayed frames while keeping them allocated, and clear the internal decoder state.
 > * `Edge264Decoder * dec` - initialized decoding context
 
-<code>void <b>edge264_free</b>(pdec)</code>
+<code>void <b>edge264_close</b>(dec)</code>
 
 > Deallocate the entire decoding context, and unset the pointer.
-> * `Edge264Decoder ** pdec` - pointer to a decoding context, initialized or not
+> * `Edge264Decoder ** dec` - pointer to a decoding context, initialized or not
 
 
 # Programming techniques

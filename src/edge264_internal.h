@@ -1481,23 +1481,16 @@ static const char *ret_to_str(int ret) {
 		if (dec->log_pos < sizeof(dec->log_buf))\
 			dec->log_pos += snprintf(dec->log_buf + dec->log_pos, sizeof(dec->log_buf) - dec->log_pos, __VA_ARGS__);}
 	static noinline int print_dec(Edge264Decoder *dec, const char *suffix, int ret) {
-		int pos = minu(dec->log_pos, sizeof(dec->log_buf) - 1); // log_dec leaves log_pos past log_buf on truncation
-		pos += snprintf(dec->log_buf + pos, sizeof(dec->log_buf) - pos, suffix, ret_to_str(ret));
+		log_dec(dec, suffix, ret_to_str(ret));
 		dec->log_pos = 0;
-		if (pos >= sizeof(dec->log_buf))
-			ret = ret ?: ENOTSUP;
-		else
-			dec->log_cb(dec->log_buf, dec->log_arg);
+		dec->log_cb(dec->log_buf, dec->log_arg);
 		return ret;
 	}
 	#define log_mb(ctx, ...) {\
 		if (ctx->log_pos < sizeof(ctx->log_buf))\
 			ctx->log_pos += snprintf(ctx->log_buf + ctx->log_pos, sizeof(ctx->log_buf) - ctx->log_pos, __VA_ARGS__);}
 	static inline int print_mb(Edge264Context *ctx) {
-		int pos = ctx->log_pos;
 		ctx->log_pos = 0;
-		if (pos >= sizeof(ctx->log_buf))
-			return ENOTSUP;
 		ctx->log_cb(ctx->log_buf, ctx->log_arg);
 		return 0;
 	}

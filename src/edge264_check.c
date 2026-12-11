@@ -584,7 +584,7 @@ int main(int argc, char *argv[]) {
 	test("tests/interview-colocated", NULL, 0x2bc55179);
 	test("tests/mvc-interview-reflist", NULL, 0xa40673ec);
 	test("tests/mvc-same-poc-pairing", NULL, 0x87fdc66f);
-	test("tests/long-subset-sps", log_pass, 0x07febd04);
+	test("tests/long-subset-sps", log_pass, 0x768d4ee9);
 	test("tests/over-level-dpb", NULL, 0x9c818051);
 	test("tests/pps-scaling-fallback", NULL, 0x7bde46f2);
 	test("tests/gap-reference", NULL, 0xa9772984);

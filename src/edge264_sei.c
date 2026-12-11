@@ -123,8 +123,7 @@ int ADD_VARIANT(edge264_parse_sei)(Edge264Decoder *dec, Edge264UnrefCb unref_cb,
 		[2] = parse_pan_scan_rect,
 	};
 	
-	if (print_dec(dec, "  sei_messages:\n", 0))
-		return ENOTSUP;
+	print_dec(dec, "  sei_messages:\n", 0);
 	int nal_ret = 0;
 	while (bytes_to_end(&dec->gb) < -1) {
 		unsigned byte, payloadType = 0, payloadSize = 0;

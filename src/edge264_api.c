@@ -106,7 +106,7 @@ static int unsup_NAL(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_a
 
 
 /**
- * Version string report all needed info to rebuild the exact same library.
+ * Version string reports all needed info to rebuild the exact same library.
  */
 #ifndef COMMIT_ID
 	#define COMMIT_ID "$Format:%h$"
@@ -127,7 +127,7 @@ static int unsup_NAL(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_a
 #define VER_STR2(x) #x
 #if defined(__EMSCRIPTEN__) && __has_include(<emscripten/version.h>)
 	#include <emscripten/version.h>
-	#define VER_COMPILER "emcc " VER_STR(__EMSCRIPTEN_major__) "." VER_STR(__EMSCRIPTEN_minor__) "." VER_STR(__EMSCRIPTEN_tiny__) " (" __VERSION__ ")"
+	#define VER_COMPILER "emcc " VER_STR(__EMSCRIPTEN_MAJOR__) "." VER_STR(__EMSCRIPTEN_MINOR__) "." VER_STR(__EMSCRIPTEN_TINY__) " (" __VERSION__ ")"
 #elif defined(__clang__)
 	#define VER_COMPILER __VERSION__
 #elif defined(__GNUC__)
@@ -187,16 +187,16 @@ Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg,
 	dec->log_arg = log_arg;
 	
 	// select parser functions based on CPU capabilities and logs mode
-	dec->worker_loop = ADD_VARIANT(worker_loop);
+	dec->worker_loop = ADD_VARIANT(edge264_worker_loop);
 	for (int i = 0; i < 32; i++)
 		dec->parse_nal_unit[i] = i < 24 ? unsup_NAL : ignore_NAL; // 24..31 are unspecified and ignored (7.4.1)
-	dec->parse_nal_unit[1] = dec->parse_nal_unit[5] = ADD_VARIANT(parse_slice_layer_without_partitioning);
+	dec->parse_nal_unit[1] = dec->parse_nal_unit[5] = ADD_VARIANT(edge264_parse_slice_layer_without_partitioning);
 	dec->parse_nal_unit[6] = dec->parse_nal_unit[11] = dec->parse_nal_unit[12] = ignore_NAL;
-	dec->parse_nal_unit[9] = parse_access_unit_delimiter;
-	dec->parse_nal_unit[7] = dec->parse_nal_unit[15] = ADD_VARIANT(parse_seq_parameter_set);
-	dec->parse_nal_unit[8] = ADD_VARIANT(parse_pic_parameter_set);
-	dec->parse_nal_unit[10] = parse_end_of_sequence;
-	dec->parse_nal_unit[14] = dec->parse_nal_unit[20] = ADD_VARIANT(parse_nal_unit_header_extension);
+	dec->parse_nal_unit[9] = ADD_VARIANT(edge264_parse_access_unit_delimiter);
+	dec->parse_nal_unit[7] = dec->parse_nal_unit[15] = ADD_VARIANT(edge264_parse_seq_parameter_set);
+	dec->parse_nal_unit[8] = ADD_VARIANT(edge264_parse_pic_parameter_set);
+	dec->parse_nal_unit[10] = ADD_VARIANT(edge264_parse_end_of_sequence);
+	dec->parse_nal_unit[14] = dec->parse_nal_unit[20] = ADD_VARIANT(edge264_parse_nal_unit_header_extension);
 	#if defined(HAS_X86_64_V2) || defined(HAS_X86_64_V3)
 		__builtin_cpu_init();
 	#endif
@@ -207,13 +207,13 @@ Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg,
 			__builtin_cpu_supports("sse4.1") &&
 			__builtin_cpu_supports("sse4.2") &&
 			__builtin_cpu_supports("ssse3")) {
-			dec->worker_loop = worker_loop_v2;
-			dec->parse_nal_unit[1] = dec->parse_nal_unit[5] = parse_slice_layer_without_partitioning_v2;
-			dec->parse_nal_unit[7] = dec->parse_nal_unit[15] = parse_seq_parameter_set_v2;
-			dec->parse_nal_unit[8] = parse_pic_parameter_set_v2;
-			dec->parse_nal_unit[9] = parse_access_unit_delimiter_v2;
-			dec->parse_nal_unit[10] = parse_end_of_sequence_v2;
-			dec->parse_nal_unit[14] = dec->parse_nal_unit[20] = parse_nal_unit_header_extension_v2;
+			dec->worker_loop = edge264_worker_loop_v2;
+			dec->parse_nal_unit[1] = dec->parse_nal_unit[5] = edge264_parse_slice_layer_without_partitioning_v2;
+			dec->parse_nal_unit[7] = dec->parse_nal_unit[15] = edge264_parse_seq_parameter_set_v2;
+			dec->parse_nal_unit[8] = edge264_parse_pic_parameter_set_v2;
+			dec->parse_nal_unit[9] = edge264_parse_access_unit_delimiter_v2;
+			dec->parse_nal_unit[10] = edge264_parse_end_of_sequence_v2;
+			dec->parse_nal_unit[14] = dec->parse_nal_unit[20] = edge264_parse_nal_unit_header_extension_v2;
 		}
 	#endif
 	#ifdef HAS_X86_64_V3
@@ -222,29 +222,29 @@ Edge264Decoder *edge264_alloc(int n_threads, Edge264LogCb log_cb, void *log_arg,
 			__builtin_cpu_supports("bmi") &&
 			__builtin_cpu_supports("bmi2") &&
 			__builtin_cpu_supports("fma")) {
-			dec->worker_loop = worker_loop_v3;
-			dec->parse_nal_unit[1] = dec->parse_nal_unit[5] = parse_slice_layer_without_partitioning_v3;
-			dec->parse_nal_unit[7] = dec->parse_nal_unit[15] = parse_seq_parameter_set_v3;
-			dec->parse_nal_unit[8] = parse_pic_parameter_set_v3;
-			dec->parse_nal_unit[9] = parse_access_unit_delimiter_v3;
-			dec->parse_nal_unit[10] = parse_end_of_sequence_v3;
-			dec->parse_nal_unit[14] = dec->parse_nal_unit[20] = parse_nal_unit_header_extension_v3;
+			dec->worker_loop = edge264_worker_loop_v3;
+			dec->parse_nal_unit[1] = dec->parse_nal_unit[5] = edge264_parse_slice_layer_without_partitioning_v3;
+			dec->parse_nal_unit[7] = dec->parse_nal_unit[15] = edge264_parse_seq_parameter_set_v3;
+			dec->parse_nal_unit[8] = edge264_parse_pic_parameter_set_v3;
+			dec->parse_nal_unit[9] = edge264_parse_access_unit_delimiter_v3;
+			dec->parse_nal_unit[10] = edge264_parse_end_of_sequence_v3;
+			dec->parse_nal_unit[14] = dec->parse_nal_unit[20] = edge264_parse_nal_unit_header_extension_v3;
 		}
 	#endif
 	#ifdef HAS_LOGS
 		if (log_cb) {
 			for (int i = 0; i < 32; i++)
-				dec->parse_nal_unit[i] = i < 24 ? unsup_NAL_log : ignore_NAL_log;
-			dec->parse_nal_unit[1] = dec->parse_nal_unit[5] = parse_slice_layer_without_partitioning_log;
-			dec->parse_nal_unit[6] = parse_sei_log;
-			dec->parse_nal_unit[7] = dec->parse_nal_unit[15] = parse_seq_parameter_set_log;
-			dec->parse_nal_unit[8] = parse_pic_parameter_set_log;
-			dec->parse_nal_unit[9] = parse_access_unit_delimiter_log;
-			dec->parse_nal_unit[10] = parse_end_of_sequence_log;
-			dec->parse_nal_unit[11] = dec->parse_nal_unit[12] = ignore_NAL_log;
-			dec->parse_nal_unit[14] = dec->parse_nal_unit[20] = parse_nal_unit_header_extension_log;
+				dec->parse_nal_unit[i] = i < 24 ? edge264_unsup_NAL_log : edge264_ignore_NAL_log;
+			dec->parse_nal_unit[1] = dec->parse_nal_unit[5] = edge264_parse_slice_layer_without_partitioning_log;
+			dec->parse_nal_unit[6] = edge264_parse_sei_log;
+			dec->parse_nal_unit[7] = dec->parse_nal_unit[15] = edge264_parse_seq_parameter_set_log;
+			dec->parse_nal_unit[8] = edge264_parse_pic_parameter_set_log;
+			dec->parse_nal_unit[9] = edge264_parse_access_unit_delimiter_log;
+			dec->parse_nal_unit[10] = edge264_parse_end_of_sequence_log;
+			dec->parse_nal_unit[11] = dec->parse_nal_unit[12] = edge264_ignore_NAL_log;
+			dec->parse_nal_unit[14] = dec->parse_nal_unit[20] = edge264_parse_nal_unit_header_extension_log;
 			if (log_mbs)
-				dec->worker_loop = worker_loop_log;
+				dec->worker_loop = edge264_worker_loop_log;
 		}
 	#else
 		if (log_cb)

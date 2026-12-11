@@ -350,7 +350,7 @@ static int cabac_terminate(Edge264Context *ctx) {
 static void cabac_init(Edge264Context *ctx) {
 	i8x16 mul = set16(maxs(ctx->t.QP[0], 0) + 4096);
 	i8x16 c1 = set8(1), c64 = set8(64), c126 = set8(126);
-	const i8x16 *src = (i8x16 *)cabac_context_init[ctx->t.cabac_init_idc];
+	const i8x16 *src = (i8x16 *)edge264_cabac_context_init[ctx->t.cabac_init_idc];
 	for (i8x16 *dst = ctx->cabac_v; dst < ctx->cabac_v + 64; dst++, src += 2) {
 		i16x8 sum0 = maddxbs(mul, src[0]) >> 4;
 		i16x8 sum1 = maddxbs(mul, src[1]) >> 4;

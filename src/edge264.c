@@ -96,7 +96,7 @@
 #ifndef VARIANT
 	#include "edge264_api.c"
 
-	const int8_t cabac_context_init[4][1024][2] __attribute__((aligned(16))) = {{
+	const int8_t edge264_cabac_context_init[4][1024][2] __attribute__((aligned(16))) = {{
 		{  20, -15}, {   2,  54}, {   3,  74}, {  20, -15}, {   2,  54}, {   3,  74},
 		{ -28, 127}, { -23, 104}, {  -6,  53}, {  -1,  54}, {   7,  51}, {   0,   0},
 		{   0,   0}, {   0,   0}, {   0,   0}, {   0,   0}, {   0,   0}, {   0,   0},

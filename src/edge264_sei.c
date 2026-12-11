@@ -109,7 +109,7 @@ static int parse_pan_scan_rect(Edge264Decoder *dec) {
 
 
 typedef int (*SEI_Parser)(Edge264Decoder *dec);
-int ADD_VARIANT(parse_sei)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg)
+int ADD_VARIANT(edge264_parse_sei)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg)
 {
 	static const char * const payloadType_names[4] = {
 		[0] = "Buffering period",

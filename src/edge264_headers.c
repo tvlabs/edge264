@@ -442,7 +442,7 @@ static void recover_frame(Edge264Decoder *dec, int currPic) {
  * This function is the entry point for worker threads, where they consume
  * tasks continuously until stopped by the parent process.
  */
-void *ADD_VARIANT(worker_loop)(void *arg) {
+void *ADD_VARIANT(edge264_worker_loop)(void *arg) {
 	Edge264Context c;
 	c.d = (void *)((uintptr_t)arg & -16);
 	c.thread_id = c.d->n_threads ? (uintptr_t)arg & 15 : -1;
@@ -824,7 +824,7 @@ static int update_mvc_ref_caps(Edge264Decoder *dec, int enable_mvc) {
  * In rare cases with missing views, AUDs are the only way to tell two
  * consecutive IDRs apart.
  */
-int ADD_VARIANT(parse_access_unit_delimiter)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
+int ADD_VARIANT(edge264_parse_access_unit_delimiter)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
 	int ret = end_access_unit(dec, 0);
 	if (ret)
 		return ret;
@@ -840,7 +840,7 @@ int ADD_VARIANT(parse_access_unit_delimiter)(Edge264Decoder *dec, Edge264UnrefCb
 
 
 
-int ADD_VARIANT(parse_end_of_sequence)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
+int ADD_VARIANT(edge264_parse_end_of_sequence)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
 	int ret = EBADMSG;
 	if (bytes_to_end(&dec->gb) == 0) {
 		if (new_sequence(dec))
@@ -853,10 +853,10 @@ int ADD_VARIANT(parse_end_of_sequence)(Edge264Decoder *dec, Edge264UnrefCb unref
 
 
 #if VARIANT == LOGS
-	int ignore_NAL_log(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
+	int edge264_ignore_NAL_log(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
 		return print_dec(dec, "  decode_NAL_result: %s\n", 0);
 	}
-	int unsup_NAL_log(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
+	int edge264_unsup_NAL_log(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
 		return print_dec(dec, "  decode_NAL_result: %s\n", ENOTSUP);
 	}
 #endif
@@ -1288,7 +1288,7 @@ static void initialize_task(Edge264Decoder *dec, Edge264SeqParameterSet *sps, Ed
  * into a local struct, committing it once the header is valid, then filling
  * a task for a worker to decode the slide data.
  */
-int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg)
+int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg)
 {
 	static const char * const slice_type_names[5] = {"P", "B", "I", "SP", "SI"};
 	static const char * const disable_deblocking_filter_idc_names[3] = {"enabled", "disabled", "sliced"};
@@ -1558,7 +1558,7 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 	// FIXME check against dependencies on non-reference slots
 	dec->ready_tasks |= ((dec->task_dependencies[task_id] & ~ready_frames(dec)) == 0) << task_id;
 	dec->taskPics[task_id] = pic;
-	ret = print_dec(dec, dec->n_threads || dec->worker_loop != worker_loop_log ?
+	ret = print_dec(dec, dec->n_threads || dec->worker_loop != edge264_worker_loop_log ?
 		"  decode_NAL_result: %s\n" : t->pps.entropy_coding_mode_flag ?
 		"  macroblocks_cabac:\n" : "  macroblocks_cavlc:\n", 0);
 	if (dec->n_threads) {
@@ -1571,7 +1571,7 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edg
 
 
 
-int ADD_VARIANT(parse_nal_unit_header_extension)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
+int ADD_VARIANT(edge264_parse_nal_unit_header_extension)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
 	unsigned u = get_uv(&dec->gb, 24);
 	log_dec(dec, "  svc_extension_flag: %u%s\n", u >> 23, unsup_if(u >> 23));
 	int ret = ENOTSUP;
@@ -1591,7 +1591,7 @@ int ADD_VARIANT(parse_nal_unit_header_extension)(Edge264Decoder *dec, Edge264Unr
 			u >> 2 & 1,
 			u >> 1 & 1);
 		if (dec->nal_unit_type == 20)
-			return ADD_VARIANT(parse_slice_layer_without_partitioning)(dec, unref_cb, unref_arg);
+			return ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(dec, unref_cb, unref_arg);
 		ret = 0;
 	}
 	return print_dec(dec, "  decode_NAL_result: %s\n", ret);
@@ -1684,7 +1684,7 @@ static void parse_scaling_lists(Edge264Decoder *dec, u8x16 *w4x4, u8x16 *w8x8, i
  * Parses the PPS into a zeroed struct, then saves it in dec->PPS if fully
  * valid, growing to the next power of 2 above pic_parameter_set_id if needed.
  */
-int ADD_VARIANT(parse_pic_parameter_set)(Edge264Decoder *dec,  Edge264UnrefCb unref_cb, void *unref_arg)
+int ADD_VARIANT(edge264_parse_pic_parameter_set)(Edge264Decoder *dec,  Edge264UnrefCb unref_cb, void *unref_arg)
 {
 	static const char * const weighted_pred_names[3] = {"average", "explicit", "implicit"};
 	
@@ -2113,7 +2113,7 @@ static void set_frame_format(Edge264Decoder *dec, const Edge264SeqParameterSet *
  * Parses the SPS into a edge264_parameter_set structure, then saves it if a
  * rbsp_trailing_bits pattern follows.
  */
-int ADD_VARIANT(parse_seq_parameter_set)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg)
+int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg)
 {
 	static const char * const profile_idc_names[256] = {
 		[0 ... 255] = "Unknown",

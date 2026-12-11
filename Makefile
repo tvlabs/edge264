@@ -226,12 +226,10 @@ _THREADFLAG := $(if $(findstring $(OS),macos linux android),-pthread)
 override CFLAGS := -std=gnu11 -O3 -flax-vector-conversions -Wno-override-init $(_SANITIZEFLAGS) $(_ARCHFLAGS) $(_THREADFLAG) $(CFLAGS)
 
 # ---- Object file flags -------------------------------------------------------
-# -fPIC is required for shared libraries on ELF targets.
-# Not needed for static builds, Windows DLLs, or WASM.
 ifeq ($(STATIC),no)
   _PICFLAG := $(if $(findstring $(OS),macos linux android),-fPIC)
 endif
-override OBJFLAGS := $(_PICFLAG) $(OBJFLAGS)
+override OBJFLAGS := $(_PICFLAG) -DEDGE264_BUILD -fvisibility=hidden $(OBJFLAGS)
 
 # ---- Common linker flags -----------------------------------------------------
 ifeq ($(OS),wasm)

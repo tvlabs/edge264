@@ -1659,10 +1659,10 @@ static void CAFUNC(parse_P_mb)
  */
 static noinline void CAFUNC(parse_slice_data)
 {
-	
 	int end_of_slice_flag = 0;
 	do {
 		#if VARIANT == LOGS
+			ctx->log_pos = 0;
 			if (ctx->thread_id < 0) {
 				log_mb(ctx, "  - mbAddr: %u\n", ctx->CurrMbAddr);
 			} else {

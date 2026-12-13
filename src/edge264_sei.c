@@ -2,24 +2,26 @@ static int parse_buffering_period(Edge264Decoder *dec) {
 	get_ue16(&dec->gb, 31);
 	if (!dec->sps[0].log2_max_frame_num) // if SPS wasn't initialized
 		return EBADMSG;
-	log_dec(dec, "    delay_bits: %u\n", dec->sps[0].initial_cpb_removal_delay_length);
+	log_dec(dec, "%sdelay_bits: %u\n", dec->sei_indent, dec->sps[0].initial_cpb_removal_delay_length);
 	if (dec->sps[0].nal_hrd_cpb_cnt)
-		log_dec(dec, "    nal_hrd_cpbs:\n");
+		log_dec(dec, "%snal_hrd_cpbs:\n", dec->sei_indent);
 	for (int i = dec->sps[0].nal_hrd_cpb_cnt; i--; ) {
 		int initial_cpb_removal_delay = get_uv(&dec->gb, dec->sps[0].initial_cpb_removal_delay_length);
 		int initial_cpb_removal_delay_offset = get_uv(&dec->gb, dec->sps[0].initial_cpb_removal_delay_length);
-		log_dec(dec, "    - initial_cpb_removal_delay: %u\n"
-			"      initial_cpb_removal_delay_offset: %u\n",
-			initial_cpb_removal_delay, initial_cpb_removal_delay_offset);
+		log_dec(dec, "%s- initial_cpb_removal_delay: %u\n"
+			"%s  initial_cpb_removal_delay_offset: %u\n",
+			dec->sei_indent, initial_cpb_removal_delay,
+			dec->sei_indent, initial_cpb_removal_delay_offset);
 	}
 	if (dec->sps[0].vcl_hrd_cpb_cnt)
-		log_dec(dec, "    vcl_hrd_cpbs:\n");
+		log_dec(dec, "%svcl_hrd_cpbs:\n", dec->sei_indent);
 	for (int i = dec->sps[0].vcl_hrd_cpb_cnt; i--; ) {
 		int initial_cpb_removal_delay = get_uv(&dec->gb, dec->sps[0].initial_cpb_removal_delay_length);
 		int initial_cpb_removal_delay_offset = get_uv(&dec->gb, dec->sps[0].initial_cpb_removal_delay_length);
-		log_dec(dec, "    - initial_cpb_removal_delay: %u\n"
-			"      initial_cpb_removal_delay_offset: %u\n",
-			initial_cpb_removal_delay, initial_cpb_removal_delay_offset);
+		log_dec(dec, "%s- initial_cpb_removal_delay: %u\n"
+			"%s  initial_cpb_removal_delay_offset: %u\n",
+			dec->sei_indent, initial_cpb_removal_delay,
+			dec->sei_indent, initial_cpb_removal_delay_offset);
 	}
 	return 0;
 }
@@ -38,16 +40,18 @@ static int parse_pic_timing(Edge264Decoder *dec) {
 	if (dec->sps[0].nal_hrd_cpb_cnt | dec->sps[0].vcl_hrd_cpb_cnt) {
 		int cpb_removal_delay = get_uv(&dec->gb, dec->sps[0].cpb_removal_delay_length);
 		int dpb_output_delay = get_uv(&dec->gb, dec->sps[0].dpb_output_delay_length);
-		log_dec(dec, "    cpb_removal_delay: %u\n"
-			"    dpb_output_delay: %u\n",
-			cpb_removal_delay, dpb_output_delay);
+		log_dec(dec, "%scpb_removal_delay: %u\n"
+			"%sdpb_output_delay: %u\n",
+			dec->sei_indent, cpb_removal_delay,
+			dec->sei_indent, dpb_output_delay);
 	}
 	if (dec->sps[0].pic_struct_present_flag) {
 		int pic_struct = get_uv(&dec->gb, 4);
 		int NumClockTS = 0x3be95 >> (pic_struct * 2) & 3;
-		log_dec(dec, "    pic_struct: %s (%u)\n",
-			pic_struct_names[pic_struct], pic_struct);
-		log_dec(dec, "    clock_timestamps:\n");
+		log_dec(dec, "%spic_struct: %s (%u)\n"
+			"%sclock_timestamps:\n",
+			dec->sei_indent, pic_struct_names[pic_struct], pic_struct,
+			dec->sei_indent);
 		while (NumClockTS--) {
 			if (!get_u1(&dec->gb)) // clock_timestamp_flag
 				continue;
@@ -70,12 +74,12 @@ static int parse_pic_timing(Edge264Decoder *dec) {
 			int tOffset = 0;
 			if (dec->sps[0].time_offset_length)
 				tOffset = get_uv(&dec->gb, dec->sps[0].time_offset_length);
-			log_dec(dec, "      - scan_type: %s (%u)\n"
-				"        discontinuity_flag: %u\n"
-				"        clockTimestamp: \"%02u:%02u:%02u+%u/%u\"\n",
-				ct_type_names[u >> 17], u >> 17,
-				u >> 9 & 1,
-				dec->hH, dec->mM, dec->sS, (u & 0xff) * (dec->sps[0].num_units_in_tick * (1 + (u >> 16 & 1))) + tOffset, dec->sps[0].time_scale);
+			log_dec(dec, "%s- scan_type: %s (%u)\n"
+				"%s  discontinuity_flag: %u\n"
+				"%s  clockTimestamp: \"%02u:%02u:%02u+%u/%u\"\n",
+				dec->sei_indent, ct_type_names[u >> 17], u >> 17,
+				dec->sei_indent, u >> 9 & 1,
+				dec->sei_indent, dec->hH, dec->mM, dec->sS, (u & 0xff) * (dec->sps[0].num_units_in_tick * (1 + (u >> 16 & 1))) + tOffset, dec->sps[0].time_scale);
 		}
 	}
 	return 0;
@@ -86,32 +90,37 @@ static int parse_pic_timing(Edge264Decoder *dec) {
 static int parse_pan_scan_rect(Edge264Decoder *dec) {
 	int pan_scan_rect_id = get_ue32(&dec->gb, 4294967294);
 	int pan_scan_rect_cancel_flag = get_u1(&dec->gb);
-	log_dec(dec, "    pan_scan_rect_id: %u\n"
-		"    pan_scan_rect_cancel_flag: %u\n",
-		pan_scan_rect_id, pan_scan_rect_cancel_flag);
+	log_dec(dec, "%span_scan_rect_id: %u\n"
+		"%span_scan_rect_cancel_flag: %u\n",
+		dec->sei_indent, pan_scan_rect_id,
+		dec->sei_indent, pan_scan_rect_cancel_flag);
 	if (!pan_scan_rect_cancel_flag) {
-		log_dec(dec, "    fields:\n");
+		log_dec(dec, "%sfields:\n", dec->sei_indent);
 		for (int i = get_ue16(&dec->gb, 2) + 1; i--; ) {
 			int pan_scan_rect_left_offset = get_se32(&dec->gb, -2147483647, 2147483647);
 			int pan_scan_rect_right_offset = get_se32(&dec->gb, -2147483647, 2147483647);
 			int pan_scan_rect_top_offset = get_se32(&dec->gb, -2147483647, 2147483647);
 			int pan_scan_rect_bottom_offset = get_se32(&dec->gb, -2147483647, 2147483647);
-			log_dec(dec, "      - {left: %d, right: %d, top: %d, bottom: %d}\n",
+			log_dec(dec, "%s- {left: %d, right: %d, top: %d, bottom: %d}\n", dec->sei_indent,
 				pan_scan_rect_left_offset, pan_scan_rect_right_offset, pan_scan_rect_top_offset, pan_scan_rect_bottom_offset);
 		}
 		int pan_scan_rect_repetition_period = get_ue16(&dec->gb, 16384);
-		log_dec(dec, "    pan_scan_rect_repetition_period: %u\n",
-			pan_scan_rect_repetition_period);
+		log_dec(dec, "%span_scan_rect_repetition_period: %u\n",
+			dec->sei_indent, pan_scan_rect_repetition_period);
 	}
 	return 0;
 }
 
 
 
+/**
+ * The result of the NAL does not depend on its messages, so it is printed
+ * first. The result of each message is only logged.
+ */
 typedef int (*SEI_Parser)(Edge264Decoder *dec);
 int ADD_VARIANT(edge264_parse_sei)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg)
 {
-	static const char * const payloadType_names[4] = {
+	static const char * const sei_type_names[4] = {
 		[0] = "Buffering period",
 		[1] = "Picture timing",
 		[2] = "Pan-scan rectangle",
@@ -123,8 +132,9 @@ int ADD_VARIANT(edge264_parse_sei)(Edge264Decoder *dec, Edge264UnrefCb unref_cb,
 		[2] = parse_pan_scan_rect,
 	};
 	
-	print_dec(dec, "  sei_messages:\n", 0);
-	int nal_ret = 0;
+	print_header(dec, 0);
+	if (dec->set.log_verbosity >= 3)
+		dec->set.log_cb(dec->set.log_ctx, "  sei_messages:\n");
 	while (bytes_to_end(&dec->gb) < -1) {
 		unsigned byte, payloadType = 0, payloadSize = 0;
 		do {
@@ -135,18 +145,19 @@ int ADD_VARIANT(edge264_parse_sei)(Edge264Decoder *dec, Edge264UnrefCb unref_cb,
 			byte = get_uv(&dec->gb, 8);
 			payloadSize += byte;
 		} while (byte == 255);
-		log_dec(dec, "  - payloadType: %s (%u)\n",
-			payloadType_names[minu(payloadType, 3)], payloadType);
+		dec->log_pos = 0;
+		log_dec(dec, "%s- sei_type: %s (%u)\n", dec->sei_indent + 2,
+			sei_type_names[minu(payloadType, 3)], payloadType);
 		Edge264GetBits start = dec->gb;
-		int sei_ret = ENOTSUP;
-		if (payloadType < 3 && parse_sei_message[payloadType])
-			sei_ret = parse_sei_message[payloadType](dec);
-		sei_ret = print_dec(dec, "    parse_SEI_result: %s\n", dec->gb.oob ? EBADMSG : sei_ret);
-		if (sei_ret == EBADMSG)
-			nal_ret = EBADMSG;
+		int ret = payloadType < 3 ? parse_sei_message[payloadType](dec) : ENOTSUP;
+		if (dec->gb.oob)
+			ret = EBADMSG;
 		dec->gb = start;
 		while (bytes_to_end(&dec->gb) < 0 && payloadSize-- > 0)
 			get_uv(&dec->gb, 8);
+		if (bytes_to_end(&dec->gb) >= 0) // payload overrunning rbsp_trailing_bits
+			ret = EBADMSG;
+		print_sei(dec, ret);
 	}
-	return dec->gb.msb_cache == (size_t)1 << (SIZE_BIT - 1) && bytes_to_end(&dec->gb) == -1 ? nal_ret : EBADMSG;
+	return 0;
 }

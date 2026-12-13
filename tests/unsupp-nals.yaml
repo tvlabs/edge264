@@ -1,7 +1,7 @@
---- # All unsupported types of NAL units
+--- # All unsupported types of NAL units, and unspecified type 0
 
-- {nal_ref_idc: 1, nal_unit_type: 0}
-- {nal_ref_idc: 0, nal_unit_type: 0}
+- {nal_ref_idc: 1, nal_unit_type: 0} # unspecified, ignored
+- {nal_ref_idc: 0, nal_unit_type: 0} # unspecified, ignored
 - {nal_ref_idc: 0, nal_unit_type: 2}
 - {nal_ref_idc: 0, nal_unit_type: 3}
 - {nal_ref_idc: 0, nal_unit_type: 4}

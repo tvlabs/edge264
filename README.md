@@ -216,10 +216,10 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > * `const uint8_t * end` - first invalid byte past the buffer that stops the search
 > * `int four_byte` - if 0 seek a 001 prefix, otherwise seek a 0001
 
-<code>int <b>edge264_open</b>(dec, s)</code>
+<code>int <b>edge264_open</b>(pdec, s)</code>
 
 > Allocate and initialize a decoding context.
-> * `Edge264Decoder ** dec` - receives the decoding context, or NULL on failure
+> * `Edge264Decoder ** pdec` - receives the decoding context, or NULL on failure
 > * `const Edge264Settings * s` - NULL for all defaults, otherwise an initialized settings structure (default values are always 0/NULL)
 
 > Return codes:
@@ -234,13 +234,12 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > 
 > typedef void (*Edge264LogCb)(void *log_ctx, const char *str);
 > typedef void (*Edge264NalCb)(void *nal_ctx, const uint8_t *buf, int ret);
-> typedef void (*Edge264UnrefCb)(int ret, void *unref_arg);
 > typedef void (*Edge264AllocCb)(void **samples, unsigned samples_size, void **mbs, unsigned mbs_size, int errno_on_fail, void *alloc_ctx);
 > typedef void (*Edge264FreeCb)(void *samples, void *mbs, void *alloc_ctx);
 > 
 > typedef struct Edge264Settings {
-> 	Edge264LogCb log_cb; // receives one YAML block per header/SEI/macroblock
-> 	                     // called from main thread except for macroblocks in multithreading
+> 	Edge264LogCb log_cb; // receives one YAML block per NAL/SEI/macroblock
+> 	                     // called from main thread except for slice timings and macroblocks in multithreading
 > 	void *log_ctx;
 > 	Edge264NalCb nal_cb; // not used yet
 > 	void *nal_ctx;
@@ -251,7 +250,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > 	uint8_t n_threads; // 0: auto, 1: decode on calling thread, 2..16: decode on worker threads
 > 	uint8_t max_level; // hard limit on memory (e.g. 480p=31, 720p=32, 1080p=42, 4K=52)
 > 	uint8_t min_reorder_depth; // 0..16, min acceptable latency (improves threading)
-> 	uint8_t log_verbosity; // 0: none, 1: short, 2: also SEI, 3: also headers, 4: also macroblocks
+> 	uint8_t log_verbosity; // 0: none, 1: 1 line per NAL, 2: + SEI, 3: + full NAL, 4: + macroblocks
 > 	uint8_t reserved[32]; // 0
 > } Edge264Settings;
 > ```
@@ -321,10 +320,10 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > For use when seeking, stop all background processing, flush all delayed frames while keeping them allocated, and clear the internal decoder state.
 > * `Edge264Decoder * dec` - initialized decoding context
 
-<code>void <b>edge264_close</b>(dec)</code>
+<code>void <b>edge264_close</b>(pdec)</code>
 
 > Deallocate the entire decoding context, and unset the pointer.
-> * `Edge264Decoder ** dec` - pointer to a decoding context, initialized or not
+> * `Edge264Decoder ** pdec` - pointer to a decoding context, initialized or not
 
 
 # Programming techniques
@@ -360,7 +359,7 @@ Be aware that since it is a solo project, pull requests are reviewed on a best-e
 
 | General tests | Expected | Test files |
 | --- | --- | --- |
-| SEI/slice referencing an uninitialized SPS/PPS | 1 OK, 4 errors | missing-ps |
+| SEI/slice referencing an uninitialized SPS/PPS | 2 OK, 3 errors | missing-ps |
 | Two non-ref frames with decreasing POC | All OK, any order | non-ref-dec-poc |
 | Horizontal/vertical cropping leaving zero space | All OK, 1x1 frames | zero-cropping |
 | IDR slice with frame_num>0 | All OK, clamped to 0 | pos-frame-num-idr |
@@ -420,7 +419,7 @@ Be aware that since it is a solo project, pull requests are reviewed on a best-e
 | qpprime_y_zero_transform_bypass_flag=1 |  |  |
 | All scaling lists default/fallback rules and repeated values for all indices, with residual macroblock |  |  |
 | log2_max_frame_num=4 and a frame referencing another with the same frame_num%4 |  |  |
-| Every unsupported feature should return ENOTSUP and make a log containing a `# unsupported` line |  |  |
+| Every unsupported feature should return ENOTSUP and log its reason in `nal_result` |  |  |
 
 | CAVLC tests | Expected | Test files |
 | --- | --- | --- |

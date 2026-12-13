@@ -558,7 +558,7 @@ int main(int argc, char *argv[]) {
 	test_intra_decoding();
 	test_inter_decoding();
 	test("tests/supp-nals", NULL, 0x0d2bceee);
-	test("tests/unsupp-nals", NULL, 0x96e1141c);
+	test("tests/unsupp-nals", NULL, 0x4ce42a52);
 	test("tests/max-logs", log_max, 0x5afb0e05);
 	test("tests/frame-detection", NULL, 0x926fe016);
 	test("tests/nal-ref-idc-0", NULL, 0x7b59bffd);
@@ -616,12 +616,12 @@ int main(int argc, char *argv[]) {
 	test("tests/recover-p-slice", NULL, 0x4bef96e8);
 	test("tests/recover-p-skip-weights", NULL, 0xe8a26e24);
 	test("tests/slice-first-mb-oob", NULL, 0x65752e1a);
-	test("tests/mc-narrow-picture", NULL, 0xb3ef45a2);
+	test("tests/mc-narrow-picture", NULL, 0x9f37cb9d);
 	test("tests/mvc-format-change-unpaired", NULL, 0x1380def2);
 	test("tests/mvc-subset-sps-size", NULL, 0xfcf28ee8);
 	test("tests/output-queue-full", NULL, 0x8cb5ff82);
 	test("tests/mvc-dpb-full-unpaired", NULL, 0xf4ce8c98);
-	test("tests/mvc-orphan-dependents-gate", NULL, 0x8a1bc487);
+	test("tests/mvc-orphan-dependents-gate", NULL, 0x8562f320);
 	test("tests/mvc-eos-parameter-sets", NULL, 0xdd3d7d71);
 	test("tests/weighted-denom7", NULL, 0xf91840a6);
 	test("tests/cavlc8x8-deblock", NULL, 0xba1c5e5b);

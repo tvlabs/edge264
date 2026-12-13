@@ -501,8 +501,10 @@ typedef struct Edge264Decoder {
 	Edge264SeqParameterSet sps[2]; // [view]
 	Edge264Frame out; // frame format, changed along with the fields below only by set_frame_format
 	uint64_t log_base_us; // timestamp of decoder initialization
+	const char *sei_indent; // indentation of SEI fields in logs
+	const char *nal_text; // reason for the result of the current NAL, or NULL if obvious
 	uint16_t log_pos; // next writing position in log_buf
-	char log_buf[9416];
+	char log_buf[9417];
 	
 	// sequence scope (cleared by new_sequence from hH onward, so keep all scopes below)
 	int8_t hH; // last decoded timestamp hours, 0..23
@@ -1471,13 +1473,22 @@ static const char *ret_to_str(int ret) {
 	static const char *retnames[] = {"0", "ENOBUFS", "ENOTSUP", "EBADMSG", "EINVAL", "ENODATA", "ENOMEM", "ENOMSG", "Unknown"};
 	return retnames[ret_to_idx(ret)];
 }
+static noinline int print_header(Edge264Decoder *dec, int ret) {
+	if (dec->set.log_verbosity >= 1 && ret != ENOBUFS) {
+		if (dec->log_pos < sizeof(dec->log_buf))
+			dec->log_pos += snprintf(dec->log_buf + dec->log_pos, sizeof(dec->log_buf) - dec->log_pos,
+				dec->nal_text ? "%snal_result: {code: %s, text: %s}\n" : "%snal_result: {code: %s}\n",
+				dec->log_pos ? "  " : "- ", ret_to_str(ret), dec->nal_text);
+		dec->set.log_cb(dec->set.log_ctx, dec->log_buf);
+	}
+	return ret;
+}
 #if VARIANT == LOGS
 	#define log_dec(dec, ...) {\
 		if (dec->log_pos < sizeof(dec->log_buf))\
 			dec->log_pos += snprintf(dec->log_buf + dec->log_pos, sizeof(dec->log_buf) - dec->log_pos, __VA_ARGS__);}
-	static noinline int print_dec(Edge264Decoder *dec, const char *suffix, int ret) {
-		log_dec(dec, suffix, ret_to_str(ret));
-		dec->log_pos = 0;
+	static noinline int print_sei(Edge264Decoder *dec, int ret) {
+		log_dec(dec, "%ssei_result: %s\n", dec->sei_indent, ret_to_str(ret));
 		dec->set.log_cb(dec->set.log_ctx, dec->log_buf);
 		return ret;
 	}
@@ -1485,13 +1496,11 @@ static const char *ret_to_str(int ret) {
 		if (ctx->log_pos < sizeof(ctx->log_buf))\
 			ctx->log_pos += snprintf(ctx->log_buf + ctx->log_pos, sizeof(ctx->log_buf) - ctx->log_pos, __VA_ARGS__);}
 	static inline int print_mb(Edge264Context *ctx) {
-		ctx->log_pos = 0;
 		ctx->log_cb(ctx->log_ctx, ctx->log_buf);
 		return 0;
 	}
 #else
 	#define log_dec(...)
-	#define print_dec(dec, suffix, ret) (ret)
 	#define log_mb(...)
 	#define print_mb(ctx) (0)
 #endif
@@ -1588,8 +1597,6 @@ void *edge264_worker_loop(void *d);
 void *edge264_worker_loop_v2(void *d);
 void *edge264_worker_loop_v3(void *d);
 void *edge264_worker_loop_log(void *d);
-int edge264_ignore_NAL_log(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_unsup_NAL_log(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
 int edge264_parse_slice_layer_without_partitioning(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
 int edge264_parse_slice_layer_without_partitioning_v2(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
 int edge264_parse_slice_layer_without_partitioning_v3(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);

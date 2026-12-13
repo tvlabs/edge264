@@ -230,10 +230,10 @@ def gen_slice_layer_without_partitioning(bits, f, slice):
 
 def gen_sei(bits, f, nal):
 	for sei in map_dicts(nal.sei_messages or []):
-		bits = bits << (sei.payloadType // 255 * 8) | ((1 << (sei.payloadType // 255 * 8)) - 1)
-		bits = bits << 8 | (sei.payloadType % 255)
+		bits = bits << (sei.sei_type // 255 * 8) | ((1 << (sei.sei_type // 255 * 8)) - 1)
+		bits = bits << 8 | (sei.sei_type % 255)
 		payload = 1
-		if sei.payloadType == 0:
+		if sei.sei_type == 0:
 			payload = payload << 1 | 1 # seq_parameter_set_id
 			for cpb in map_dicts(vars(sei).get("nal_hrd_cpbs") or []):
 				payload = payload << sei.delay_bits | cpb.initial_cpb_removal_delay
@@ -496,7 +496,7 @@ def main():
 		exit()
 	print(f"Loading {sys.argv[1]}...")
 	with open(sys.argv[1], "r") as f:
-		nals = [nal for nal in yaml.load(f, Loader=Loader) if not isinstance(nal, Template)]
+		nals = [nal for nal in yaml.load(f, Loader=Loader) if not isinstance(nal, Template) and "nal_unit_type" in nal]
 	print(f"Generating {sys.argv[2]}...")
 	with open(sys.argv[2], "wb") as f:
 		for nal in map_dicts(nals):

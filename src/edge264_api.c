@@ -95,12 +95,38 @@ static void join_threads(Edge264Decoder *dec, int n_threads) {
 		pthread_join(dec->threads[i], NULL);
 }
 
+static const char * const nal_unit_type_names[32] = {
+	[0 ... 31] = "Unspecified NAL unit type",
+	[1] = "Coded slice of a non-IDR picture",
+	[2] = "Coded slice data partition A",
+	[3] = "Coded slice data partition B",
+	[4] = "Coded slice data partition C",
+	[5] = "Coded slice of an IDR picture",
+	[6] = "Supplemental enhancement information (SEI)",
+	[7] = "Sequence parameter set",
+	[8] = "Picture parameter set",
+	[9] = "Access unit delimiter",
+	[10] = "End of sequence",
+	[11] = "End of stream",
+	[12] = "Filler data",
+	[13] = "Sequence parameter set extension",
+	[14] = "Prefix NAL unit",
+	[15] = "Subset sequence parameter set",
+	[16] = "Depth parameter set",
+	[17 ... 18] = "Reserved NAL unit type",
+	[19] = "Coded slice of an auxiliary coded picture without partitioning",
+	[20] = "Coded slice extension",
+	[21] = "Coded slice extension for a depth view component or a 3D-AVC texture view component",
+	[22 ... 23] = "Reserved NAL unit type",
+};
+
 static int ignore_NAL(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
-	return 0;
+	return print_header(dec, 0);
 }
 
 static int unsup_NAL(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
-	return ENOTSUP;
+	dec->nal_text = nal_unit_type_names[dec->nal_unit_type];
+	return print_header(dec, ENOTSUP);
 }
 
 
@@ -181,8 +207,8 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 		if (dec->set.log_verbosity >= 2)
 			return aligned_free(dec), ENOTSUP;
 	#endif
-	if (dec->set.log_verbosity < 2) // verbosity 1 logs nothing yet
-		dec->set.log_cb = NULL;
+	if (dec->set.log_cb == NULL)
+		dec->set.log_verbosity = 0;
 	if (dec->set.alloc_cb == NULL || dec->set.free_cb == NULL) {
 		dec->set.alloc_cb = internal_alloc;
 		dec->set.free_cb = internal_free;
@@ -204,7 +230,7 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 	// select parser functions based on CPU capabilities and logs mode
 	dec->worker_loop = ADD_VARIANT(edge264_worker_loop);
 	for (int i = 0; i < 32; i++)
-		dec->parse_nal_unit[i] = i < 24 ? unsup_NAL : ignore_NAL; // 24..31 are unspecified and ignored (7.4.1)
+		dec->parse_nal_unit[i] = i > 0 && i < 24 ? unsup_NAL : ignore_NAL; // 0 and 24..31 are unspecified and ignored (7.4.1)
 	dec->parse_nal_unit[1] = dec->parse_nal_unit[5] = ADD_VARIANT(edge264_parse_slice_layer_without_partitioning);
 	dec->parse_nal_unit[6] = dec->parse_nal_unit[11] = dec->parse_nal_unit[12] = ignore_NAL;
 	dec->parse_nal_unit[9] = ADD_VARIANT(edge264_parse_access_unit_delimiter);
@@ -247,20 +273,19 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 		}
 	#endif
 	#ifdef HAS_LOGS
-		if (dec->set.log_cb) {
-			for (int i = 0; i < 32; i++)
-				dec->parse_nal_unit[i] = i < 24 ? edge264_unsup_NAL_log : edge264_ignore_NAL_log;
+		if (dec->set.log_verbosity >= 3) {
 			dec->parse_nal_unit[1] = dec->parse_nal_unit[5] = edge264_parse_slice_layer_without_partitioning_log;
-			dec->parse_nal_unit[6] = edge264_parse_sei_log;
 			dec->parse_nal_unit[7] = dec->parse_nal_unit[15] = edge264_parse_seq_parameter_set_log;
 			dec->parse_nal_unit[8] = edge264_parse_pic_parameter_set_log;
 			dec->parse_nal_unit[9] = edge264_parse_access_unit_delimiter_log;
 			dec->parse_nal_unit[10] = edge264_parse_end_of_sequence_log;
-			dec->parse_nal_unit[11] = dec->parse_nal_unit[12] = edge264_ignore_NAL_log;
 			dec->parse_nal_unit[14] = dec->parse_nal_unit[20] = edge264_parse_nal_unit_header_extension_log;
 			if (dec->set.log_verbosity >= 4)
 				dec->worker_loop = edge264_worker_loop_log;
 		}
+		if (dec->set.log_verbosity >= 2)
+			dec->parse_nal_unit[6] = edge264_parse_sei_log;
+		dec->sei_indent = dec->set.log_verbosity >= 3 ? "    " : "  ";
 	#endif
 	
 	// get the number of logical cores if requested
@@ -339,29 +364,6 @@ void edge264_close(Edge264Decoder **pdec) {
 
 int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *end, Edge264UnrefCb unref_cb, void *unref_arg)
 {
-	static const char * const nal_unit_type_names[32] = {
-		[0 ... 31] = "Unknown",
-		[1] = "Coded slice of a non-IDR picture",
-		[2] = "Coded slice data partition A",
-		[3] = "Coded slice data partition B",
-		[4] = "Coded slice data partition C",
-		[5] = "Coded slice of an IDR picture",
-		[6] = "Supplemental enhancement information (SEI)",
-		[7] = "Sequence parameter set",
-		[8] = "Picture parameter set",
-		[9] = "Access unit delimiter",
-		[10] = "End of sequence",
-		[11] = "End of stream",
-		[12] = "Filler data",
-		[13] = "Sequence parameter set extension",
-		[14] = "Prefix NAL unit",
-		[15] = "Subset sequence parameter set",
-		[16] = "Depth parameter set",
-		[19] = "Coded slice of an auxiliary coded picture without partitioning",
-		[20] = "Coded slice extension",
-		[21] = "Coded slice extension for a depth view component or a 3D-AVC texture view component",
-	};
-	
 	// initial checks before parsing
 	if (dec == NULL || buf == NULL)
 		return EINVAL;
@@ -387,12 +389,14 @@ int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *e
 	dec->gb.msb_cache = dec->gb.msb_cache << 8 | 1 << 7;
 	refill(&dec->gb, 0);
 	Parser parser = dec->parse_nal_unit[dec->nal_unit_type];
-	if (dec->set.log_cb) {
+	dec->nal_text = NULL;
+	dec->log_pos = 0;
+	if (dec->set.log_verbosity >= 3) {
 		dec->log_pos = snprintf(dec->log_buf, sizeof(dec->log_buf),
 			"\n- nal_ref_idc: %u\n"
-			"  nal_unit_type: %u # %s%s\n",
+			"  nal_unit_type: %u # %s\n",
 			dec->nal_ref_idc,
-			dec->nal_unit_type, nal_unit_type_names[dec->nal_unit_type], unsup_if(!parser));
+			dec->nal_unit_type, nal_unit_type_names[dec->nal_unit_type]);
 	}
 	int ret = parser(dec, unref_cb, unref_arg);
 	// printf("nal_unit_type=%d, ret=%d\n\n", dec->nal_unit_type, ret);

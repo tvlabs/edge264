@@ -47,7 +47,7 @@
   pic_parameter_set_id: 0
 
 
-- {nal_ref_idc: 3, nal_unit_type: 6, sei_messages: [{payloadType: 0, delay_bits: 24}]}
+- {nal_ref_idc: 3, nal_unit_type: 6, sei_messages: [{sei_type: 0, delay_bits: 24}]}
 - {<<: *idr}
 - {<<: *idr1}
 - {<<: *sps}

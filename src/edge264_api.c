@@ -232,11 +232,11 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 	for (int i = 0; i < 32; i++)
 		dec->parse_nal_unit[i] = i > 0 && i < 24 ? unsup_NAL : ignore_NAL; // 0 and 24..31 are unspecified and ignored (7.4.1)
 	dec->parse_nal_unit[1] = dec->parse_nal_unit[5] = ADD_VARIANT(edge264_parse_slice_layer_without_partitioning);
-	dec->parse_nal_unit[6] = dec->parse_nal_unit[11] = dec->parse_nal_unit[12] = ignore_NAL;
+	dec->parse_nal_unit[6] = dec->parse_nal_unit[12] = ignore_NAL;
 	dec->parse_nal_unit[9] = ADD_VARIANT(edge264_parse_access_unit_delimiter);
 	dec->parse_nal_unit[7] = dec->parse_nal_unit[15] = ADD_VARIANT(edge264_parse_seq_parameter_set);
 	dec->parse_nal_unit[8] = ADD_VARIANT(edge264_parse_pic_parameter_set);
-	dec->parse_nal_unit[10] = ADD_VARIANT(edge264_parse_end_of_sequence);
+	dec->parse_nal_unit[10] = dec->parse_nal_unit[11] = ADD_VARIANT(edge264_parse_end_of_sequence);
 	dec->parse_nal_unit[14] = dec->parse_nal_unit[20] = ADD_VARIANT(edge264_parse_nal_unit_header_extension);
 	#if defined(HAS_X86_64_V2) || defined(HAS_X86_64_V3)
 		__builtin_cpu_init();
@@ -253,7 +253,7 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 			dec->parse_nal_unit[7] = dec->parse_nal_unit[15] = edge264_parse_seq_parameter_set_v2;
 			dec->parse_nal_unit[8] = edge264_parse_pic_parameter_set_v2;
 			dec->parse_nal_unit[9] = edge264_parse_access_unit_delimiter_v2;
-			dec->parse_nal_unit[10] = edge264_parse_end_of_sequence_v2;
+			dec->parse_nal_unit[10] = dec->parse_nal_unit[11] = edge264_parse_end_of_sequence_v2;
 			dec->parse_nal_unit[14] = dec->parse_nal_unit[20] = edge264_parse_nal_unit_header_extension_v2;
 		}
 	#endif
@@ -268,7 +268,7 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 			dec->parse_nal_unit[7] = dec->parse_nal_unit[15] = edge264_parse_seq_parameter_set_v3;
 			dec->parse_nal_unit[8] = edge264_parse_pic_parameter_set_v3;
 			dec->parse_nal_unit[9] = edge264_parse_access_unit_delimiter_v3;
-			dec->parse_nal_unit[10] = edge264_parse_end_of_sequence_v3;
+			dec->parse_nal_unit[10] = dec->parse_nal_unit[11] = edge264_parse_end_of_sequence_v3;
 			dec->parse_nal_unit[14] = dec->parse_nal_unit[20] = edge264_parse_nal_unit_header_extension_v3;
 		}
 	#endif
@@ -278,7 +278,7 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 			dec->parse_nal_unit[7] = dec->parse_nal_unit[15] = edge264_parse_seq_parameter_set_log;
 			dec->parse_nal_unit[8] = edge264_parse_pic_parameter_set_log;
 			dec->parse_nal_unit[9] = edge264_parse_access_unit_delimiter_log;
-			dec->parse_nal_unit[10] = edge264_parse_end_of_sequence_log;
+			dec->parse_nal_unit[10] = dec->parse_nal_unit[11] = edge264_parse_end_of_sequence_log;
 			dec->parse_nal_unit[14] = dec->parse_nal_unit[20] = edge264_parse_nal_unit_header_extension_log;
 			if (dec->set.log_verbosity >= 4)
 				dec->worker_loop = edge264_worker_loop_log;
@@ -400,8 +400,8 @@ int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *e
 	}
 	int ret = parser(dec, unref_cb, unref_arg);
 	// printf("nal_unit_type=%d, ret=%d\n\n", dec->nal_unit_type, ret);
-	assert(__builtin_popcountll((dec->au.next_short_term_frames | dec->au.next_long_term_frames) & dec->base_views) <= maxs(dec->max_num_ref_frames[0], 1));
-	assert(__builtin_popcountll((dec->au.next_short_term_frames | dec->au.next_long_term_frames) & ~dec->base_views) <= maxs(dec->max_num_ref_frames[1], 1));
+	assert(__builtin_popcountll((dec->au.next_short_term_frames | dec->au.next_long_term_frames) & dec->base_views) <= maxs(dec->sps[0].max_num_ref_frames, 1));
+	assert(__builtin_popcountll((dec->au.next_short_term_frames | dec->au.next_long_term_frames) & ~dec->base_views) <= maxs(dec->sps[1].max_num_ref_frames, 1));
 	assert(__builtin_popcountll(dec->to_get_frames & ~dec->output_frames & dec->base_views) <= dec->sps[0].max_num_reorder_frames);
 	assert(__builtin_popcountll(dec->to_get_frames & ~dec->output_frames & ~dec->base_views) <= dec->sps[1].max_num_reorder_frames);
 	assert(__builtin_popcountll(dpb_frames(dec, 0)) <= dec->sps[0].max_dec_frame_buffering);

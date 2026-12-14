@@ -1,10 +1,10 @@
 --- # MMCO5 in the base view with a non-reference non-base view, then an access unit missing the non-base view
 # MMCO5 applies to both views (G.8.1), so the non-base view loses its references although its
 # own picture carries no marking, and must not regain them when it is absent from the next
-# access unit (replaced by a gray non-existing view). The IDRs are I_PCM with luma 64 in the
-# base view and 192 in the non-base view, and P slices copy their first reference, so any stale
-# reference shows in output samples.
-# Expected non-base luma: 192 192 192 128 64 64 (AU 4 has only its base view to predict from)
+# access unit (replaced by a copy of the previous frame, still waiting for output). The IDRs
+# are I_PCM with luma 64 in the base view and 192 in the non-base view, and P slices copy their
+# first reference, so any stale reference shows in output samples.
+# Expected non-base luma: 192 192 192 192 64 64 (AU 4 has only its base view to predict from)
 
 # templates (not encoded by gen_avc.py)
 - !template &sps

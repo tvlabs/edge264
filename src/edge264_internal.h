@@ -215,7 +215,7 @@ typedef struct {
 	uint8_t log2_max_pic_order_cnt_lsb; // 4..16, pic_order_cnt_type==0
 	uint8_t delta_pic_order_always_zero_flag; // 0..1, pic_order_cnt_type==1
 	uint8_t num_ref_frames_in_pic_order_cnt_cycle; // 0..255, pic_order_cnt_type==1
-	uint8_t max_num_ref_frames; // 0..16
+	uint8_t max_num_ref_frames; // 0..16, capped at 8 with MVC so that each view fits in 32 slots
 	uint8_t frame_mbs_only_flag; // 0..1
 	uint8_t mb_adaptive_frame_field_flag; // 0..1
 	uint8_t direct_8x8_inference_flag; // 0..1
@@ -418,8 +418,8 @@ typedef struct {
  * 
  * These fields are divided in four scopes, from outermost to innermost:
  * _ decoder: from edge264_open to edge264_close, spanning all sequences
- * _ sequence: reinits at each flush, end of buffer, end of sequence NAL, or
- *   change of frame format in SPS
+ * _ sequence: reinits at each flush, end of buffer, end of sequence/stream
+ *   NAL, change of frame format in SPS/SSPS
  * _ GOP: splits at an IDR frame or after a frame with mmco5
  * _ access unit: active while currPic[0]>=0 or currPic[1]>=0, ends when the
  *   next one starts or at the end of sequence
@@ -499,6 +499,7 @@ typedef struct Edge264Decoder {
 	Edge264Task tasks[16];
 	Edge264Settings set;
 	Edge264SeqParameterSet sps[2]; // [view]
+	uint64_t base_views; // static positions of base (vs non-base) slots, lower 32 bits once a SSPS is received
 	Edge264Frame out; // frame format, changed along with the fields below only by set_frame_format
 	uint64_t log_base_us; // timestamp of decoder initialization
 	const char *sei_indent; // indentation of SEI fields in logs
@@ -510,8 +511,6 @@ typedef struct Edge264Decoder {
 	int8_t hH; // last decoded timestamp hours, 0..23
 	int8_t mM; // last decoded timestamp minutes, 0..59
 	int8_t sS; // last decoded timestamp seconds, 0..59
-	int8_t max_num_ref_frames[2]; // 0..16 per view, from SPS and SSPS, capped at 8 with MVC so that each view fits in 32 slots
-	uint64_t base_views; // static positions of base (vs non-base) slots, lower 32 bits when MVC is detected
 	uint64_t to_get_frames; // bitfield for frames that have not been returned by get_frame yet
 	uint64_t output_frames; // bitfield for frames that have been bumped for output and not returned yet
 	uint64_t erroneous_frames; // bitfield for frames with concealed macroblocks or inferred from a frame_num gap
@@ -524,7 +523,7 @@ typedef struct Edge264Decoder {
 	
 	// GOP scope
 	int32_t PrevRefFrameNum[2]; // one per view
-	int32_t prevPicOrderCnt[2]; // one per view, could be merged but code would be more complex
+	int32_t prevPicOrderCnt[2]; // one per view, inherited from the other view when missing since POCs are equal (G.8.1)
 	uint64_t prev_short_term_frames; // bitfield for indices of short-term/non-existing references before decoding current view
 	uint64_t prev_long_term_frames; // bitfield for indices of long-term/non-existing references before decoding current view
 	union { int8_t prev_LongTermFrameIdx[64]; i8x16 prev_LongTermFrameIdx_v[4]; }; // values before decoding current view

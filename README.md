@@ -273,7 +273,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > * `ENODATA` - the function was called with `buf >= end` and there are no frames left to output
 > * `ENOMEM` - `malloc` (or `alloc_cb`) failed to allocate memory
 
-> Note that MVC is enabled after receiving a "Subset sequence parameter set" NAL. Once enabled it can only be reverted to single-frame pictures by passing a "End of sequence" (`"\x6a"`) NAL to `edge264_decode_NAL`.
+> Note that MVC is enabled after receiving a "Subset sequence parameter set" NAL, from which all frames have two views (a missing view is replaced by a copy of the closest frame of the same view, or gray). Once enabled it can only be reverted to single-view frames by a "Sequence parameter set" changing the frame format, or by passing an "End of stream" (`"\x0b"`) NAL to `edge264_decode_NAL`, which also discards the stored sequence parameter sets.
 
 <code>int <b>edge264_get_frame</b>(dec, out, borrow)</code>
 
@@ -449,9 +449,7 @@ Be aware that since it is a solo project, pull requests are reviewed on a best-e
 | --- | --- | --- |
 | All wrong combinations of non_idr_flag with nal_unit_type=1/5 and nal_ref_idc=0/1 |  |  |
 | nal_unit_type=14 then filler unit then nal_unit_type=1/5 |  |  |
-| Receiving an SSPS yet only base views then |  |  |
 | 16 ref base views while non base are non-refs |  |  |
-| An SSPS with different pic_width_in_mbs/pic_height_in_mbs/chroma_format_idc than its SPS |  |  |
 | An SSPS with num_views=1 |  |  |
 | A non-base view with weighted_bipred_idc=2 |  |  |
 | A non-base view with its base in RefPicList1[0] and direct_spatial_mv_pred_flag=0 (G.7.4.3) |  |  |

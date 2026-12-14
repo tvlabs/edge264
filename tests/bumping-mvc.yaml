@@ -1,15 +1,16 @@
 --- # Bumping process (C.4.5.3) applied per view with MVC, and the pairing of views at output
 # All pictures are identical intra frames, output order and pairing are checked through
 # FrameId/FrameId_mvc. Prefix NAL units are optional and only used in M3. Each scenario ends
-# with an end of sequence, which bumps both views and realigns their POCs.
+# with an end of sequence, which bumps both views and realigns their POCs, or an end of stream
+# which also forgets the SPS and SSPS so that the next scenario starts in 2D.
 # Each view has its own DPB, with the limits of the SPS for the base view and of the SSPS for
 # the non-base view, both inferred as for a single view when absent (rather than a DPB shared
 # by both views as in C.1 and G.10.2.1 f).
 # Pairs of frames of POC p are written p, frames output alone pb (base view) or pn (non-base).
-# A missing view is replaced by a non-existing view (copy of its last reference, or gray), so
+# A missing view is replaced by a non-existing view (copy of its closest frame, or gray), so
 # the frames of an access unit missing a view are still written p.
-# M scenarios cover the normal behaviour, E scenarios the errors handled today, X scenarios
-# the errors currently failing (X1 and X2 never reach ENODATA).
+# M scenarios cover the normal behaviour, E scenarios errors inside 3D sequences, and X
+# scenarios a non-base view that starts or stops, or switches between 2D and 3D.
 
 
 
@@ -135,6 +136,9 @@
   slice_type: 0 # P
   num_ref_idx_active: {override_flag: 0, l0: 1}
   macroblocks_cavlc: [{mb_skip_run: 44}]
+
+- !template # macroblock brighter than the others, with slice_qp_delta 26
+  i16dc: &i16dc {mb_type: 3, intra_chroma_pred_mode: 0, mb_qp_delta: 0, coeffLevels: [{nC: 0, c: [16,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}]}
 
 
 
@@ -700,7 +704,66 @@
 # AU POC 22, outputs 4
 - {<<: *skip, frame_num: {bits: 4, absolute: 11}, pic_order_cnt: {type: 0, bits: 6, absolute: 22}}
 - {<<: *skip1, frame_num: {bits: 4, absolute: 11}, pic_order_cnt: {type: 0, bits: 6, absolute: 22}}
-# end of sequence, returns ENOBUFS then outputs 6 8 10 12 14 16 18 20 22
+# end of stream, reverts to 2D, returns ENOBUFS then outputs 6 8 10 12 14 16 18 20 22
+- {nal_ref_idc: 0, nal_unit_type: 11}
+
+
+
+
+# M14: the SSPS is sent before the SPS (conforming, 7.4.1.2.1 only requires both before their
+# activation), which must keep it since they have the same format, with distinct DPB limits.
+# SPS: max_num_reorder_frames=1, max_dec_frame_buffering=2. SSPS: 2, 4.
+# Expected output: 0 2 4
+
+- {<<: *ssps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+- {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 1, max_dec_frame_buffering: 2}}
+- {<<: *pps}
+- {<<: *pps, pic_parameter_set_id: 1}
+# AU POC 0
+- {<<: *idr}
+- {<<: *idr1}
+# AU POC 4
+- {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+# AU POC 2
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+- {<<: *i1, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+# end of stream, reverts to 2D
+- {nal_ref_idc: 0, nal_unit_type: 11}
+
+
+
+
+# M15: the SSPS is sent between the base and non-base views of the first access unit, as in
+# Blu-ray 3D streams, so the base frame must stay open to be paired. It is then repeated at the
+# same position in the second IDR access unit, without effect.
+# max_num_reorder_frames=2, max_dec_frame_buffering=4
+# Expected output: 0 2 4 0 2
+
+- {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+- {<<: *pps}
+# AU POC 0
+- {<<: *idr}
+- {<<: *ssps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+- {<<: *pps, pic_parameter_set_id: 1}
+- {<<: *idr1}
+# AU POC 4
+- {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+# AU POC 2
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+- {<<: *i1, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+# IDR AU POC 0
+- {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+- {<<: *pps}
+- {<<: *idr, idr_pic_id: 1}
+- {<<: *ssps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+- {<<: *pps, pic_parameter_set_id: 1}
+- {<<: *idr1, idr_pic_id: 1}
+# AU POC 2
+- {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+# end of sequence
 - {nal_ref_idc: 0, nal_unit_type: 10}
 
 
@@ -1296,8 +1359,8 @@
 
 # X2: a 2D coded video sequence (base view only, conforming) follows a 3D one, for more access
 # units than the 32 base slots. The non-base frames of the 3D sequence must be output at the
-# base IDR at the latest, and the 2D frames alone during decoding. They are currently paired
-# with non-existing non-base views, since is_mvc stays set until the end of sequence.
+# base IDR at the latest, and the 2D frames during decoding, paired with non-existing non-base
+# views since the SSPS is kept until the end of stream.
 # Expected output: 0 2 4 6 8 0 2 4 ... 72, 2D frames output during decoding
 
 - {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
@@ -1393,27 +1456,28 @@
 - {<<: *i, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 70}}
 # AU POC 72, base view only
 - {<<: *i, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 0, bits: 6, absolute: 72}}
-# end of sequence
-- {nal_ref_idc: 0, nal_unit_type: 10}
+# end of stream, reverts to 2D
+- {nal_ref_idc: 0, nal_unit_type: 11}
 
 
 
 
 # X3: a 2D coded video sequence then a 3D one (conforming, e.g. a menu before a stereo movie).
-# The 2D frames are output alone, then the 3D frames must be output as pairs.
+# The 2D frames are all output alone before the SSPS is accepted, then the 3D frames as pairs.
 # Expected output: 0b 2b 4b 0 2 4
 
 - {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
 - {<<: *pps}
-- {<<: *ssps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
-- {<<: *pps, pic_parameter_set_id: 1}
 # IDR POC 0, base view only
 - {<<: *idr}
 # AU POC 4, base view only
 - {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
 # AU POC 2, base view only
 - {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
-# IDR AU POC 0 in both views, a 3D sequence starts
+# the SSPS starts a 3D sequence, returns ENOBUFS then outputs 2b 4b
+- {<<: *ssps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+- {<<: *pps, pic_parameter_set_id: 1}
+# IDR AU POC 0 in both views
 - {<<: *idr, idr_pic_id: 1}
 - {<<: *idr1, idr_pic_id: 1}
 # AU POC 4
@@ -1428,10 +1492,9 @@
 
 
 
-# X4: 3D, 2D then 3D coded video sequences. Frames of each sequence are output in order and
-# never paired with frames of another sequence. The 2D frames are currently paired with
-# non-existing non-base views, since is_mvc stays set until the end of sequence.
-# Expected output: 0 2 4 6 8 0 2 4 0 2 4
+# X4: 3D, 2D then 3D coded video sequences, with an end of stream to revert to 2D. Frames of
+# each sequence are output in order and never paired with frames of another sequence.
+# Expected output: 0 2 4 6 8 0b 2b 4b 0 2 4
 
 - {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
 - {<<: *pps}
@@ -1452,13 +1515,18 @@
 # AU POC 6
 - {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 6}}
 - {<<: *i1, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 6}}
-# IDR POC 0 in the base view only, a 2D sequence starts
+# end of stream, reverts to 2D
+- {nal_ref_idc: 0, nal_unit_type: 11}
+- {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+# IDR POC 0 in the base view only
 - {<<: *idr, idr_pic_id: 1}
 # AU POC 4, base view only
 - {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
 # AU POC 2, base view only
 - {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
-# IDR AU POC 0 in both views, a 3D sequence starts
+# the SSPS starts a 3D sequence
+- {<<: *ssps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+# IDR AU POC 0 in both views
 - {<<: *idr}
 - {<<: *idr1}
 # AU POC 4
@@ -1467,17 +1535,408 @@
 # AU POC 2
 - {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
 - {<<: *i1, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
-# end of sequence
-- {nal_ref_idc: 0, nal_unit_type: 10}
+# end of stream, reverts to 2D
+- {nal_ref_idc: 0, nal_unit_type: 11}
+
+
+
+
+# X6: a 3D stream joined without its first SSPS, so it starts in 2D until the SSPS of the next
+# open GOP, sent between the base and non-base views of its I picture. POC 8 still waits for
+# output then, so the SSPS starts a new sequence: it returns ENOBUFS until 8b and 16b are output,
+# and once resent it must forget them, otherwise the leading pictures 10 12 14 would be dropped
+# for being output late. The non-base view of POC 16 is paired with a non-existing base view.
+# max_num_reorder_frames=2, max_dec_frame_buffering=4
+# Expected output: 0b 4b 8b 16b 10 12 14 16 24
+
+- {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+- {<<: *pps}
+# IDR POC 0, base view only
+- {<<: *idr}
+# AU POC 8, base view only
+- {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 8}}
+# AU POC 4, base view only
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+# AU POC 16, the SSPS returns ENOBUFS then outputs 8b 16b
+- {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 16}}
+- {<<: *ssps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+- {<<: *pps, pic_parameter_set_id: 1}
+- {<<: *i1, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 16}}
+# AU POC 12
+- {<<: *i, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 12}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 12}}
+# AU POC 10
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 0, bits: 6, absolute: 10}}
+- {<<: *i1, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 0, bits: 6, absolute: 10}}
+# AU POC 14
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 0, bits: 6, absolute: 14}}
+- {<<: *i1, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 0, bits: 6, absolute: 14}}
+# AU POC 24
+- {<<: *i, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 0, bits: 6, absolute: 24}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 0, bits: 6, absolute: 24}}
+# end of stream, reverts to 2D
+- {nal_ref_idc: 0, nal_unit_type: 11}
+
+
+
+
+# X7: the non-base view starts in the middle of a coded video sequence, after more than half the
+# range of pic_order_cnt_lsb. The SSPS starts a new sequence although only the open base frame
+# waits for output, since other frames were output before. Both views then derive the same POCs
+# again (48 being read as 48-64=-16 without previous picture), otherwise they would never pair.
+# max_num_reorder_frames=0, max_dec_frame_buffering=2
+# Expected output: 0b 16b 32b 48b -16 -14 -12
+
+- {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 2}}
+- {<<: *pps}
+# IDR POC 0, base view only
+- {<<: *idr}
+# AU POC 16, base view only
+- {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 16}}
+# AU POC 32, base view only
+- {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 32}}
+# AU POC 48, the SSPS is sent between both views
+- {<<: *i, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 48}}
+- {<<: *ssps, vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 2}}
+- {<<: *pps, pic_parameter_set_id: 1}
+- {<<: *i1, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 48}}
+# AU POC 50
+- {<<: *i, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 0, bits: 6, absolute: 50}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 0, bits: 6, absolute: 50}}
+# AU POC 52
+- {<<: *i, frame_num: {bits: 4, absolute: 5}, pic_order_cnt: {type: 0, bits: 6, absolute: 52}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 5}, pic_order_cnt: {type: 0, bits: 6, absolute: 52}}
+# end of stream, reverts to 2D
+- {nal_ref_idc: 0, nal_unit_type: 11}
+
+
+
+
+# X8: pic_order_cnt_lsb has 4 bits in the base view and 6 in the non-base view, and POC 13 is a
+# reference in the non-base view only (conforming, since G.8.1 applies 8.2.1 independently to each
+# view). The base view of POC 4 is then within the range of 8 from its previous reference 6, but
+# not from 13, so using the same previous POC for both views yields 20 and breaks the pair.
+# max_num_reorder_frames=2, max_dec_frame_buffering=4
+# Expected output: 0 4 6 12 13
+
+- {<<: *sps, log2_max_pic_order_cnt_lsb: 4, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+- {<<: *pps}
+- {<<: *ssps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+- {<<: *pps, pic_parameter_set_id: 1}
+# AU POC 0
+- {<<: *idr, pic_order_cnt: {type: 0, bits: 4, absolute: 0}}
+- {<<: *idr1}
+# AU POC 6
+- {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 4, absolute: 6}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 6}}
+# AU POC 13, non-ref base
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 4, absolute: 13}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 13}}
+# AU POC 4, non-ref in both views
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 4, absolute: 4}}
+- {<<: *i1, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+# AU POC 12
+- {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 4, absolute: 12}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 12}}
+# end of stream, reverts to 2D
+- {nal_ref_idc: 0, nal_unit_type: 11}
+
+
+
+
+# X9a: same as X7 with pic_order_cnt_type=1, whose POC derives from frame_num. The non-base view
+# starts after frame_num wrapped (17 coded as 1), so both views must restart from POC 2.
+# max_num_reorder_frames=0, max_dec_frame_buffering=2
+# Expected output: 0b 2b 4b ... 34b 2 4 6
+
+- {<<: *sps, pic_order_cnt_type: 1, delta_pic_order_always_zero_flag: 1, offset_for_non_ref_pic: -1, offset_for_top_to_bottom_field: 0, offsets_for_ref_frames: [2], vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 2}}
+- {<<: *pps}
+# POC 0 to 32, base view only
+- {<<: *idr, pic_order_cnt: {type: 1}}
+- {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 1}}
+- {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 1}}
+- {<<: *i, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 1}}
+- {<<: *i, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 1}}
+- {<<: *i, frame_num: {bits: 4, absolute: 5}, pic_order_cnt: {type: 1}}
+- {<<: *i, frame_num: {bits: 4, absolute: 6}, pic_order_cnt: {type: 1}}
+- {<<: *i, frame_num: {bits: 4, absolute: 7}, pic_order_cnt: {type: 1}}
+- {<<: *i, frame_num: {bits: 4, absolute: 8}, pic_order_cnt: {type: 1}}
+- {<<: *i, frame_num: {bits: 4, absolute: 9}, pic_order_cnt: {type: 1}}
+- {<<: *i, frame_num: {bits: 4, absolute: 10}, pic_order_cnt: {type: 1}}
+- {<<: *i, frame_num: {bits: 4, absolute: 11}, pic_order_cnt: {type: 1}}
+- {<<: *i, frame_num: {bits: 4, absolute: 12}, pic_order_cnt: {type: 1}}
+- {<<: *i, frame_num: {bits: 4, absolute: 13}, pic_order_cnt: {type: 1}}
+- {<<: *i, frame_num: {bits: 4, absolute: 14}, pic_order_cnt: {type: 1}}
+- {<<: *i, frame_num: {bits: 4, absolute: 15}, pic_order_cnt: {type: 1}}
+- {<<: *i, frame_num: {bits: 4, absolute: 16}, pic_order_cnt: {type: 1}}
+# AU POC 34, the SSPS is sent between both views
+- {<<: *i, frame_num: {bits: 4, absolute: 17}, pic_order_cnt: {type: 1}}
+- {<<: *ssps, pic_order_cnt_type: 1, delta_pic_order_always_zero_flag: 1, offset_for_non_ref_pic: -1, offset_for_top_to_bottom_field: 0, offsets_for_ref_frames: [2], vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 2}}
+- {<<: *pps, pic_parameter_set_id: 1}
+- {<<: *i1, frame_num: {bits: 4, absolute: 17}, pic_order_cnt: {type: 1}}
+# AU POC 36
+- {<<: *i, frame_num: {bits: 4, absolute: 18}, pic_order_cnt: {type: 1}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 18}, pic_order_cnt: {type: 1}}
+# AU POC 38
+- {<<: *i, frame_num: {bits: 4, absolute: 19}, pic_order_cnt: {type: 1}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 19}, pic_order_cnt: {type: 1}}
+# end of stream, reverts to 2D
+- {nal_ref_idc: 0, nal_unit_type: 11}
+
+
+
+
+# X9b: same with pic_order_cnt_type=2.
+# max_num_reorder_frames=0, max_dec_frame_buffering=2
+# Expected output: 0b 2b 4b ... 34b 2 4 6
+
+- {<<: *sps, pic_order_cnt_type: 2, vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 2}}
+- {<<: *pps}
+# POC 0 to 32, base view only
+- {<<: *idr, pic_order_cnt: {type: 2}}
+- {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 2}}
+- {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 2}}
+- {<<: *i, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 2}}
+- {<<: *i, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 2}}
+- {<<: *i, frame_num: {bits: 4, absolute: 5}, pic_order_cnt: {type: 2}}
+- {<<: *i, frame_num: {bits: 4, absolute: 6}, pic_order_cnt: {type: 2}}
+- {<<: *i, frame_num: {bits: 4, absolute: 7}, pic_order_cnt: {type: 2}}
+- {<<: *i, frame_num: {bits: 4, absolute: 8}, pic_order_cnt: {type: 2}}
+- {<<: *i, frame_num: {bits: 4, absolute: 9}, pic_order_cnt: {type: 2}}
+- {<<: *i, frame_num: {bits: 4, absolute: 10}, pic_order_cnt: {type: 2}}
+- {<<: *i, frame_num: {bits: 4, absolute: 11}, pic_order_cnt: {type: 2}}
+- {<<: *i, frame_num: {bits: 4, absolute: 12}, pic_order_cnt: {type: 2}}
+- {<<: *i, frame_num: {bits: 4, absolute: 13}, pic_order_cnt: {type: 2}}
+- {<<: *i, frame_num: {bits: 4, absolute: 14}, pic_order_cnt: {type: 2}}
+- {<<: *i, frame_num: {bits: 4, absolute: 15}, pic_order_cnt: {type: 2}}
+- {<<: *i, frame_num: {bits: 4, absolute: 16}, pic_order_cnt: {type: 2}}
+# AU POC 34, the SSPS is sent between both views
+- {<<: *i, frame_num: {bits: 4, absolute: 17}, pic_order_cnt: {type: 2}}
+- {<<: *ssps, pic_order_cnt_type: 2, vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 2}}
+- {<<: *pps, pic_parameter_set_id: 1}
+- {<<: *i1, frame_num: {bits: 4, absolute: 17}, pic_order_cnt: {type: 2}}
+# AU POC 36
+- {<<: *i, frame_num: {bits: 4, absolute: 18}, pic_order_cnt: {type: 2}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 18}, pic_order_cnt: {type: 2}}
+# AU POC 38
+- {<<: *i, frame_num: {bits: 4, absolute: 19}, pic_order_cnt: {type: 2}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 19}, pic_order_cnt: {type: 2}}
+# end of stream, reverts to 2D
+- {nal_ref_idc: 0, nal_unit_type: 11}
+
+
+
+
+# X10: same as X7, with the POC crossing half the range of pic_order_cnt_lsb right after the new
+# sequence. It starts with the non-base view of POC 30 alone, so the base view of POC 34 must
+# take it as previous POC although its access unit has not ended yet. Otherwise it would be read
+# as 34-64=-30 from 0, and the views would never pair.
+# max_num_reorder_frames=0, max_dec_frame_buffering=2
+# Expected output: 0b 16b 30b 30 34 36
+
+- {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 2}}
+- {<<: *pps}
+# IDR POC 0, base view only
+- {<<: *idr}
+# AU POC 16, base view only
+- {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 16}}
+# AU POC 30, the SSPS is sent between both views
+- {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 30}}
+- {<<: *ssps, vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 2}}
+- {<<: *pps, pic_parameter_set_id: 1}
+- {<<: *i1, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 30}}
+# AU POC 34
+- {<<: *i, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 34}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 34}}
+# AU POC 36
+- {<<: *i, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 0, bits: 6, absolute: 36}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 0, bits: 6, absolute: 36}}
+# end of stream, reverts to 2D
+- {nal_ref_idc: 0, nal_unit_type: 11}
+
+
+
+
+# X11: an access unit delimiter ends the first base view before the SSPS, which thus starts a new
+# sequence although a single frame was decoded. Otherwise the base view alone would have POC 7 as
+# previous POC, and the next access unit would get POC 9 in the base view and 9-16=-7 in the
+# non-base view.
+# max_num_reorder_frames=2, max_dec_frame_buffering=4
+# Expected output: 7b -7 -5 -3
+
+- {<<: *sps, log2_max_pic_order_cnt_lsb: 4, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+- {<<: *pps}
+# AU POC 7, base view only
+- {<<: *i, frame_num: {bits: 4, absolute: 0}, pic_order_cnt: {type: 0, bits: 4, absolute: 7}}
+- {nal_ref_idc: 0, nal_unit_type: 9, primary_pic_type: 7}
+# the SSPS returns ENOBUFS then outputs 7b
+- {<<: *ssps, log2_max_pic_order_cnt_lsb: 4, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+- {<<: *pps, pic_parameter_set_id: 1}
+# AU POC 9
+- {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 4, absolute: 9}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 4, absolute: 9}}
+# AU POC 11
+- {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 4, absolute: 11}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 4, absolute: 11}}
+# AU POC 13
+- {<<: *i, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 4, absolute: 13}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 4, absolute: 13}}
+# end of stream, reverts to 2D
+- {nal_ref_idc: 0, nal_unit_type: 11}
+
+
+
+
+# X12: the stream starts on a non-IDR picture with frame_num 14, inserting 14 non-existing frames
+# with max_num_ref_frames=16. The SSPS comes inside the first access unit, but starts a new
+# sequence since both views are then limited to 8 references, also applied to the SPS.
+# max_num_reorder_frames=2, max_dec_frame_buffering=16
+# Expected output: 4b 4 6 8
+
+- {<<: *sps, max_num_ref_frames: 16, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 16}}
+- {<<: *pps}
+# AU POC 4, the SSPS returns ENOBUFS then outputs 4b
+- {<<: *i, frame_num: {bits: 4, absolute: 14}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+- {<<: *ssps, max_num_ref_frames: 16, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 16}}
+- {<<: *pps, pic_parameter_set_id: 1}
+- {<<: *i1, frame_num: {bits: 4, absolute: 14}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+# AU POC 6
+- {<<: *i, frame_num: {bits: 4, absolute: 15}, pic_order_cnt: {type: 0, bits: 6, absolute: 6}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 15}, pic_order_cnt: {type: 0, bits: 6, absolute: 6}}
+# AU POC 8
+- {<<: *i, frame_num: {bits: 4, absolute: 16}, pic_order_cnt: {type: 0, bits: 6, absolute: 8}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 16}, pic_order_cnt: {type: 0, bits: 6, absolute: 8}}
+# end of stream, reverts to 2D
+- {nal_ref_idc: 0, nal_unit_type: 11}
+
+
+
+
+# X13: a SPS changing the format after a 3D sequence reverts to 2D, with up to 16 references again
+# rather than 8. The last P slice copies the IDR picture (brighter) through ref_idx 10.
+# max_num_reorder_frames=0, max_dec_frame_buffering=16
+# Expected output: 0, then 0b 2b 4b ... 22b in the new format, the last one identical to the first
+
+- {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 2}}
+- {<<: *pps}
+- {<<: *ssps, vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 2}}
+- {<<: *pps, pic_parameter_set_id: 1}
+# AU POC 0
+- {<<: *idr}
+- {<<: *idr1}
+# the new format returns ENOBUFS then outputs 0
+- {<<: *sps, max_num_ref_frames: 16, pic_size_in_mbs: {width: 2, height: 1}, vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 16}}
+# IDR POC 0, base view only
+- {<<: *idr, slice_qp_delta: 26, macroblocks_cavlc: [*i16dc, *i4x4]}
+# POC 2 to 20, base view only
+- {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}, macroblocks_cavlc: [*i4x4, *i4x4]}
+- {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}, macroblocks_cavlc: [*i4x4, *i4x4]}
+- {<<: *i, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 6}, macroblocks_cavlc: [*i4x4, *i4x4]}
+- {<<: *i, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 0, bits: 6, absolute: 8}, macroblocks_cavlc: [*i4x4, *i4x4]}
+- {<<: *i, frame_num: {bits: 4, absolute: 5}, pic_order_cnt: {type: 0, bits: 6, absolute: 10}, macroblocks_cavlc: [*i4x4, *i4x4]}
+- {<<: *i, frame_num: {bits: 4, absolute: 6}, pic_order_cnt: {type: 0, bits: 6, absolute: 12}, macroblocks_cavlc: [*i4x4, *i4x4]}
+- {<<: *i, frame_num: {bits: 4, absolute: 7}, pic_order_cnt: {type: 0, bits: 6, absolute: 14}, macroblocks_cavlc: [*i4x4, *i4x4]}
+- {<<: *i, frame_num: {bits: 4, absolute: 8}, pic_order_cnt: {type: 0, bits: 6, absolute: 16}, macroblocks_cavlc: [*i4x4, *i4x4]}
+- {<<: *i, frame_num: {bits: 4, absolute: 9}, pic_order_cnt: {type: 0, bits: 6, absolute: 18}, macroblocks_cavlc: [*i4x4, *i4x4]}
+- {<<: *i, frame_num: {bits: 4, absolute: 10}, pic_order_cnt: {type: 0, bits: 6, absolute: 20}, macroblocks_cavlc: [*i4x4, *i4x4]}
+# POC 22, base view only, copying POC 0
+- {<<: *i, frame_num: {bits: 4, absolute: 11}, pic_order_cnt: {type: 0, bits: 6, absolute: 22}, slice_type: 0, num_ref_idx_active: {override_flag: 1, l0: 11}, macroblocks_cavlc: [{mb_skip_run: 0, mb_type: 0, ref_idx: {"0": 10}, mvds: [[0,0]], coded_block_pattern: 0}, {mb_skip_run: 0, mb_type: 0, ref_idx: {"0": 10}, mvds: [[0,0]], coded_block_pattern: 0}]}
+# end of stream, reverts to 2D
+- {nal_ref_idc: 0, nal_unit_type: 11}
+
+
+
+
+# X14: the non-base view of POC 4 is missing, and the only frames left in this view are POC 8
+# (brighter) and a non-existing frame from a frame_num gap, whose POC is 0 with
+# pic_order_cnt_type=0. It must be replaced by a copy of POC 8 rather than of the latter, although
+# lower POCs are preferred.
+# max_num_reorder_frames=1, max_dec_frame_buffering=4
+# Expected output: 0 4 8, with identical non-base views in 4 and 8
+
+- {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 1, max_dec_frame_buffering: 4}}
+- {<<: *pps}
+- {<<: *ssps, vui_parameters: {<<: *vui, max_num_reorder_frames: 1, max_dec_frame_buffering: 4}}
+- {<<: *pps, pic_parameter_set_id: 1}
+# AU POC 0
+- {<<: *idr}
+- {<<: *idr1}
+# AU POC 8, after 2 missing frames in both views
+- {<<: *i, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 8}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 8}, slice_qp_delta: 26, macroblocks_cavlc: [*i16dc]}
+# AU POC 4, non-ref, non-base view missing
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+# end of stream, reverts to 2D
+- {nal_ref_idc: 0, nal_unit_type: 11}
+
+
+
+
+# X15: the non-base view is missing from POC 20 and 40, then returns in an access unit which is not
+# a reference. It must have inherited POC 40 as previous POC at the end of the previous access
+# unit, otherwise it would get 42-64=-22 from POC 0.
+# max_num_reorder_frames=0, max_dec_frame_buffering=2
+# Expected output: 0 20 40 42 44
+
+- {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 2}}
+- {<<: *pps}
+- {<<: *ssps, vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 2}}
+- {<<: *pps, pic_parameter_set_id: 1}
+# AU POC 0
+- {<<: *idr}
+- {<<: *idr1}
+# AU POC 20, non-base view missing
+- {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 20}}
+# AU POC 40, non-base view missing
+- {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 40}}
+# AU POC 42, non-ref in both views
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 42}}
+- {<<: *i1, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 42}}
+# AU POC 44
+- {<<: *i, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 44}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 44}}
+# end of stream, reverts to 2D
+- {nal_ref_idc: 0, nal_unit_type: 11}
+
+
+
+
+# X16: memory_management_control_operation 5 in the base view, while the non-base view is not a
+# reference. Both views restart from POC 0, so the next access unit has POC -4 in both, rather
+# than 60 in the non-base view from its previous reference of POC 30.
+# max_num_reorder_frames=2, max_dec_frame_buffering=4
+# Expected output: 0 30 -4 0 2
+
+- {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+- {<<: *pps}
+- {<<: *ssps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+- {<<: *pps, pic_parameter_set_id: 1}
+# AU POC 0
+- {<<: *idr}
+- {<<: *idr1}
+# AU POC 30
+- {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 30}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 30}}
+# AU POC 36 with mmco5 in the base view, becoming POC 0
+- {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 36}, memory_management_control_operations: [{mmco: 5}]}
+- {<<: *i1, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 36}}
+# AU POC -4, non-ref in both views
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: -4}}
+- {<<: *i1, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: -4}}
+# AU POC 2
+- {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+- {<<: *i1, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+# end of stream, reverts to 2D
+- {nal_ref_idc: 0, nal_unit_type: 11}
 
 
 
 
 # X5: the non-base view starts in the middle of a coded video sequence, with a non-IDR anchor
-# picture (non-conforming, as left by cutting a stereo stream). The first frames are output alone,
-# then the views must be paired. This last sequence has no end of sequence, so its last frames
-# are flushed at the end of the stream.
-# Expected output: 0b 2b 4b 6 8 10 12 14
+# picture (non-conforming, as left by cutting a stereo stream). The first frames are paired with
+# gray non-base views, since the SSPS is received before them. This last sequence has no end of
+# sequence, so its last frames are flushed at the end of the stream.
+# Expected output: 0 2 4 6 8 10 12 14
 
 - {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
 - {<<: *pps}

@@ -395,6 +395,7 @@ typedef struct {
 	int8_t is_mmco5_frame; // applied by end_access_unit to all views
 	int8_t inter_view_ref; // 0..1, inter_view_flag of the base view
 	int8_t local_mmco5Pic; // slot of the current view rebased by the mmco5 of the frame being ended, or -1
+	int8_t spare_frame; // allocated slot kept for the absent view of the current frame, or -1
 	uint8_t pic_parameter_set_id; // of the last view entered, for detecting new access units
 	int32_t idr_pic_id; // of the last view entered, for detecting new access units
 	int32_t pic_order_cnt_lsb; // of the last view entered, for detecting new access units
@@ -464,7 +465,8 @@ typedef struct {
  * storing frames. Hitting any of these limits will trigger ENOBUFS to block
  * until a frame slot is freed:
  * _ number of frames in the DPB (max_dec_frame_buffering)
- * _ number of slots of each view (base_views)
+ * _ number of slots of each view (base_views), a new frame needing one in both
+ *   views with MVC, so that ending it can always insert its missing view
  */
 typedef int (*Parser)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
 typedef struct Edge264Decoder {
@@ -1438,7 +1440,7 @@ static inline uint64_t dpb_frames(Edge264Decoder *dec, int view) {
 	return (dec->au.next_short_term_frames | dec->au.next_long_term_frames | dec->to_get_frames & ~dec->output_frames) & (dec->base_views ^ -view);
 }
 static inline uint64_t unavail_frames(Edge264Decoder *dec) {
-	return dec->prev_short_term_frames | dec->prev_long_term_frames | dec->to_get_frames | dec->output_frames;
+	return dec->prev_short_term_frames | dec->prev_long_term_frames | dec->to_get_frames | dec->output_frames | (uint64_t)(dec->au.spare_frame >= 0) << (dec->au.spare_frame & 63);
 }
 static inline uint64_t depended_frames(Edge264Decoder *dec) {
 	u64x2 a = dec->task_dependencies_v[0] | dec->task_dependencies_v[1] | dec->task_dependencies_v[2] | dec->task_dependencies_v[3] |

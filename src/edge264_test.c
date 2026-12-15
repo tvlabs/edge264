@@ -71,7 +71,7 @@ void (*SDL_Quit)(void);
 static void *sdl2;
 
 static int load_SDL2(void) {
-	const char *lib, *func;
+	const char *lib;
 	#if defined(__wasm__)
 		printf("This program does not yet support SDL2 with WASM\n");
 		return 1;
@@ -89,26 +89,31 @@ static int load_SDL2(void) {
 		printf("SDL2 is needed for display but not found, please download the library file at https://www.libsdl.org/ and place it in the current folder\n");
 		return 1;
 	}
-	if (!(SDL_Init = dlsym(sdl2, func = "SDL_Init")) ||
-	    !(SDL_CreateWindow = dlsym(sdl2, func = "SDL_CreateWindow")) ||
-	    !(SDL_CreateRenderer = dlsym(sdl2, func = "SDL_CreateRenderer")) ||
-	    !(SDL_SetWindowSize = dlsym(sdl2, func = "SDL_SetWindowSize")) ||
-	    !(SDL_SetWindowPosition = dlsym(sdl2, func = "SDL_SetWindowPosition")) ||
-	    !(SDL_DestroyTexture = dlsym(sdl2, func = "SDL_DestroyTexture")) ||
-	    !(SDL_CreateTexture = dlsym(sdl2, func = "SDL_CreateTexture")) ||
-	    !(SDL_SetTextureBlendMode = dlsym(sdl2, func = "SDL_SetTextureBlendMode")) ||
-	    !(SDL_SetTextureAlphaMod = dlsym(sdl2, func = "SDL_SetTextureAlphaMod")) ||
-	    !(SDL_UpdateYUVTexture = dlsym(sdl2, func = "SDL_UpdateYUVTexture")) ||
-	    !(SDL_RenderClear = dlsym(sdl2, func = "SDL_RenderClear")) ||
-	    !(SDL_RenderCopy = dlsym(sdl2, func = "SDL_RenderCopy")) ||
-	    !(SDL_RenderPresent = dlsym(sdl2, func = "SDL_RenderPresent")) ||
-	    !(SDL_PollEvent = dlsym(sdl2, func = "SDL_PollEvent")) ||
-	    !(SDL_DestroyTexture = dlsym(sdl2, func = "SDL_DestroyTexture")) ||
-	    !(SDL_DestroyRenderer = dlsym(sdl2, func = "SDL_DestroyRenderer")) ||
-	    !(SDL_DestroyWindow = dlsym(sdl2, func = "SDL_DestroyWindow")) ||
-	    !(SDL_Quit = dlsym(sdl2, func = "SDL_Quit"))) {
-		printf("Missing function %s in %s\n", func, lib);
-		return 1;
+	static const struct { const char *name; void **ptr; } funcs[] = {
+		{"SDL_Init", (void **)&SDL_Init},
+		{"SDL_CreateWindow", (void **)&SDL_CreateWindow},
+		{"SDL_CreateRenderer", (void **)&SDL_CreateRenderer},
+		{"SDL_SetWindowSize", (void **)&SDL_SetWindowSize},
+		{"SDL_SetWindowPosition", (void **)&SDL_SetWindowPosition},
+		{"SDL_CreateTexture", (void **)&SDL_CreateTexture},
+		{"SDL_SetTextureBlendMode", (void **)&SDL_SetTextureBlendMode},
+		{"SDL_SetTextureAlphaMod", (void **)&SDL_SetTextureAlphaMod},
+		{"SDL_UpdateYUVTexture", (void **)&SDL_UpdateYUVTexture},
+		{"SDL_RenderClear", (void **)&SDL_RenderClear},
+		{"SDL_RenderCopy", (void **)&SDL_RenderCopy},
+		{"SDL_RenderPresent", (void **)&SDL_RenderPresent},
+		{"SDL_PollEvent", (void **)&SDL_PollEvent},
+		{"SDL_DestroyTexture", (void **)&SDL_DestroyTexture},
+		{"SDL_DestroyRenderer", (void **)&SDL_DestroyRenderer},
+		{"SDL_DestroyWindow", (void **)&SDL_DestroyWindow},
+		{"SDL_Quit", (void **)&SDL_Quit},
+	};
+	for (int i = 0; i < sizeof(funcs) / sizeof(*funcs); i++) {
+		*funcs[i].ptr = dlsym(sdl2, funcs[i].name);
+		if (*funcs[i].ptr == NULL) {
+			printf("Missing function %s in %s\n", funcs[i].name, lib);
+			return 1;
+		}
 	}
 	return 0;
 }
@@ -466,7 +471,7 @@ int main(int argc, char *argv[])
 			DIR *dp;
 			struct dirent *ep;
 			dp = opendir(".");
-			while ((ep = readdir(dp)) && !decode_file(ep->d_name));
+			for (ep = readdir(dp); ep != NULL && decode_file(ep->d_name) == 0; ep = readdir(dp));
 			closedir(dp);
 		#else
 			struct dirent **entries;

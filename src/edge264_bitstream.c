@@ -157,7 +157,7 @@ static noinline int get_se16(Edge264GetBits *gb, int lower, int upper) {
 	static noinline unsigned get_ue32(Edge264GetBits *gb, unsigned upper) {
 		int leadingZeroBits = clz(gb->msb_cache | 1); // [0..31]
 		gb->msb_cache = shld(gb->lsb_cache, gb->msb_cache, leadingZeroBits);
-		if (!(gb->lsb_cache <<= leadingZeroBits))
+		if ((gb->lsb_cache <<= leadingZeroBits) == 0)
 			refill(gb, 0);
 		unsigned ret = get_uv(gb, leadingZeroBits + 1) - 1;
 		if (ret > upper) {
@@ -170,7 +170,7 @@ static noinline int get_se16(Edge264GetBits *gb, int lower, int upper) {
 	static noinline int get_se32(Edge264GetBits *gb, int lower, int upper) {
 		int leadingZeroBits = clz(gb->msb_cache | 1); // [0..31]
 		gb->msb_cache = shld(gb->lsb_cache, gb->msb_cache, leadingZeroBits);
-		if (!(gb->lsb_cache <<= leadingZeroBits))
+		if ((gb->lsb_cache <<= leadingZeroBits) == 0)
 			refill(gb, 0);
 		unsigned ue = get_uv(gb, leadingZeroBits + 1) - 1;
 		int ret = ue & 1 ? (ue >> 1) + 1 : -(ue >> 1);

@@ -129,7 +129,7 @@
 			#if SIZE_BIT == 32
 				v -= level_prefix;
 				ctx->t.gb.msb_cache = shld(ctx->t.gb.lsb_cache, ctx->t.gb.msb_cache, level_prefix);
-				if (!(ctx->t.gb.lsb_cache <<= level_prefix))
+				if ((ctx->t.gb.lsb_cache <<= level_prefix) == 0)
 					refill(&ctx->t.gb, 0);
 			#endif
 			int levelCode = get_uv(&ctx->t.gb, v) + offset;
@@ -222,7 +222,7 @@
 		};
 		
 		int sum = nA + nB;
-		int nC = !(ctx->unavail4x4[i4x4] & 3) ? (sum + 1) >> 1 : sum;
+		int nC = (ctx->unavail4x4[i4x4] & 3) == 0 ? (sum + 1) >> 1 : sum;
 		int coeff_token, v;
 		if (__builtin_expect(nC < 8, 1)) {
 			int leadingZeroBits = clz(ctx->t.gb.msb_cache | (size_t)1 << (SIZE_BIT - 15));
@@ -269,7 +269,7 @@
 		int coeff_token = token & 127;
 		int v = token >> 7;
 		ctx->t.gb.msb_cache = shld(ctx->t.gb.lsb_cache, ctx->t.gb.msb_cache, v);
-		if (!(ctx->t.gb.lsb_cache <<= v))
+		if ((ctx->t.gb.lsb_cache <<= v) == 0)
 			refill(&ctx->t.gb, 0);
 		if (coeff_token) {
 			log_mb(ctx, "%s- {nC: -1, c: [", ctx->log_indent);
@@ -1097,13 +1097,13 @@ static noinline void CAFUNC(parse_ref_idx, unsigned f) {
 	#if CABAC
 		refIdx_v = min8(refIdx_v, (i64x2){(int64_t)ctx->clip_ref_idx_v});
 	#endif
-	if (!(f & 0x122)) { // 16xN
+	if ((f & 0x122) == 0) { // 16xN
 		refIdx_v = shuffle(refIdx_v, ((i8x16){0, 0, 2, 2, 4, 4, 6, 6, -1, -1, -1, -1, -1, -1, -1, -1}));
 		#if CABAC
 			mb->bits[0] |= (mb->bits[0] >> 2 & 0x080800) | (mb->bits[0] << 5 & 0x808000);
 		#endif
 	}
-	if (!(f & 0x144)) { // Nx16
+	if ((f & 0x144) == 0) { // Nx16
 		refIdx_v = shuffle(refIdx_v, ((i8x16){0, 1, 0, 1, 4, 5, 4, 5, -1, -1, -1, -1, -1, -1, -1, -1}));
 		#if CABAC
 			mb->bits[0] |= (mb->bits[0] >> 3 & 0x040400) | (mb->bits[0] << 4 & 0x808000);
@@ -1396,7 +1396,7 @@ static void CAFUNC(parse_B_mb)
 	// decoding large blocks
 	CACALL(parse_ref_idx, flags8x8);
 	log_mb(ctx, "%smvds: [", ctx->log_indent);
-	if (!(flags8x8 & 0xee)) { // 16x16
+	if ((flags8x8 & 0xee) == 0) { // 16x16
 		mb->f.inter_eqs_s = little_endian32(0x1b5fbbff);
 		if (flags8x8 & 0x01) {
 			i16x8 mvd = CACALL(parse_mvd_pair, mb->absMvd, 0);
@@ -1406,7 +1406,7 @@ static void CAFUNC(parse_B_mb)
 			i16x8 mvd = CACALL(parse_mvd_pair, mb->absMvd + 32, 0);
 			decode_inter_16x16(ctx, mvd, 1);
 		}
-	} else if (!(flags8x8 & 0xcc)) { // 8x16
+	} else if ((flags8x8 & 0xcc) == 0) { // 8x16
 		mb->f.inter_eqs_s = little_endian32(0x1b1bbbbb);
 		if (flags8x8 & 0x01) {
 			i16x8 mvd = CACALL(parse_mvd_pair, mb->absMvd, 0);

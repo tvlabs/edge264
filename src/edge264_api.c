@@ -213,11 +213,11 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 		dec->set.alloc_cb = internal_alloc;
 		dec->set.free_cb = internal_free;
 	}
-	if (!(dec->PPS = aligned_alloc(16, sizeof(*dec->PPS))))
+	if ((dec->PPS = aligned_alloc(16, sizeof(*dec->PPS))) == NULL)
 		return aligned_free(dec), ENOMEM;
 	memset(dec->PPS, 0, sizeof(*dec->PPS));
 	dec->log_base_us = get_relative_time_us();
-	dec->au.currPic[0] = dec->au.currPic[1] = -1;
+	dec->au.currPic[0] = dec->au.currPic[1] = dec->au.spare_frame = -1;
 	dec->PrevRefFrameNum[0] = dec->PrevRefFrameNum[1] = -1;
 	dec->prevFrameId = UINT_MAX; // wraps to 0 for the first frame
 	dec->inter_view_flag = 1;
@@ -341,8 +341,8 @@ void edge264_flush(Edge264Decoder *dec) {
 
 
 void edge264_close(Edge264Decoder **pdec) {
-	Edge264Decoder *dec;
-	if (pdec != NULL && (dec = *pdec) != NULL) {
+	Edge264Decoder *dec = pdec != NULL ? *pdec : NULL;
+	if (dec != NULL) {
 		*pdec = NULL;
 		if (dec->set.n_threads > 1) {
 			join_threads(dec, dec->set.n_threads);
@@ -410,7 +410,7 @@ int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *e
 		dec->inter_view_flag = 1; // inferred without prefix NAL (G.7.4.1.1)
 	
 	// on non-slice successful return we release the NAL buffer
-	if (unref_cb && ret == 0 && !(0x100022 & 1 << dec->nal_unit_type)) // 1, 5 or 20
+	if (unref_cb && ret == 0 && (0x100022 & 1 << dec->nal_unit_type) == 0) // 1, 5 or 20
 		unref_cb(ret, unref_arg);
 	if (dec->set.n_threads > 1)
 		pthread_mutex_unlock(&dec->lock);
@@ -452,8 +452,8 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out, int borrow) {
 	// output if pic0 or pic1 is set and all of them are bumped and fully decoded
 	int pic0 = pics[0], pic1 = pics[1], res = ENOMSG;
 	if ((pic0 >= 0 || pic1 >= 0) &&
-		!(pic0 >= 0 && (~dec->output_frames >> pic0 & 1 || dec->next_deblock_addr[pic0] != INT_MAX)) &&
-		!(pic1 >= 0 && (~dec->output_frames >> pic1 & 1 || dec->next_deblock_addr[pic1] != INT_MAX)))
+		(pic0 < 0 || (dec->output_frames >> pic0 & 1 && dec->next_deblock_addr[pic0] == INT_MAX)) &&
+		(pic1 < 0 || (dec->output_frames >> pic1 & 1 && dec->next_deblock_addr[pic1] == INT_MAX)))
 	{
 		dec->last_output_poc = lowest_poc;
 		memcpy(out, &dec->out, sizeof(*out)); // GCC-14 crashes on dec->out = format

@@ -273,7 +273,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > * `ENODATA` - the function was called with `buf >= end` and there are no frames left to output
 > * `ENOMEM` - `malloc` (or `alloc_cb`) failed to allocate memory
 
-> Note that MVC is enabled after receiving a "Subset sequence parameter set" NAL, from which all frames have two views (a missing view is replaced by a copy of the closest frame of the same view, or gray). Once enabled it can only be reverted to single-view frames by a "Sequence parameter set" changing the frame format, or by passing an "End of stream" (`"\x0b"`) NAL to `edge264_decode_NAL`, which also discards the stored sequence parameter sets.
+> Note that MVC is enabled after receiving a "Subset sequence parameter set" NAL. A SPS with a new format or an End of Stream NAL sets it back to disabled.
 
 <code>int <b>edge264_get_frame</b>(dec, out, borrow)</code>
 

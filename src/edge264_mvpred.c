@@ -50,7 +50,7 @@ static noinline void decode_P_skip(Edge264Context *ctx) {
 	int mvA = mbA->mvs_s[5];
 	int mvB = mbB->mvs_s[10];
 	i16x8 mv = {};
-	if ((refIdxA | mvA) && (refIdxB | mvB) && !(ctx->unavail4x4[0] & 3)) {
+	if ((refIdxA | mvA) && (refIdxB | mvB) && (ctx->unavail4x4[0] & 3) == 0) {
 		int refIdxC;
 		if (__builtin_expect(ctx->unavail4x4[5] & 4, 0)) {
 			refIdxC = mbD->refIdx[3];

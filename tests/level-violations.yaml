@@ -325,7 +325,7 @@
 # S11: level_idc=11 with constraint_set3_flag=1 in Main profile is level 1b (A.3.1), on the GOP of S5 at 99 MBs without VUI.
 # Level 1b gives MaxDpbFrames = 396 / 99 = 4, too few for this GOP (6 frames), while level 1.1 would give 900 / 99 = 9.
 # Expected (ignoring the level): POC order 0 2 4 8 12 16 20. C.4 with a 4-frame DPB outputs 0 4 2 8 12 16 20,
-# and edge264 drops 2 to output 0 4 8 12 16 20.
+# which edge264 outputs with 2 late (OUTOFORDER).
 - {<<: *sps, constraint_set_flags: [0,0,0,1,0,0], level_idc: 1.1, pic_size_in_mbs: {width: 11, height: 9}}
 - {<<: *pps}
 - {<<: *idr, macroblocks_cavlc: *mbs99}

@@ -1232,6 +1232,7 @@ static void initialize_task(Edge264Decoder *dec, Edge264SeqParameterSet *sps, Ed
 		t->col_short_term = (side & ~t->prev_long_term_frames) >> t->RefPicList[1][0] & 1;
 		if (t->pps.weighted_bipred_idc == 2 || !t->direct_spatial_mv_pred_flag) {
 			int64_t PicOrderCnt = minll(dec->FieldOrderCnt[currPic][0], dec->FieldOrderCnt[currPic][1]);
+			// FIXME init only what is actually needed
 			for (int i = 0; i < 64; i++) // spec limits differences to 16 bits (8.2.1)
 				t->diff_poc[i] = PicOrderCnt - minll(dec->FieldOrderCnt[i][0], dec->FieldOrderCnt[i][1]);
 		}
@@ -1924,7 +1925,8 @@ static void parse_vui_parameters(Edge264Decoder *dec, Edge264SeqParameterSet *sp
 		int max_num_reorder_frames = get_ue16(&dec->gb, 16);
 		int max_dec_frame_buffering = get_ue16(&dec->gb, 16);
 		sps->max_dec_frame_buffering = maxs(maxs(max_dec_frame_buffering, 1), sps->max_num_ref_frames);
-		sps->max_num_reorder_frames = mins(max_num_reorder_frames, sps->max_dec_frame_buffering);
+		sps->max_num_reorder_frames = maxs(mins(max_num_reorder_frames, sps->max_dec_frame_buffering), dec->set.min_reorder_depth);
+		sps->max_dec_frame_buffering = maxs(sps->max_dec_frame_buffering, dec->set.min_reorder_depth);
 		log_dec(dec, "    log2_max_mv_length_horizontal: %u\n"
 			"    log2_max_mv_length_vertical: %u\n"
 			"    max_num_reorder_frames: %u\n"
@@ -2259,8 +2261,8 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec, Edge264Unr
 	sps.pic_height_in_mbs = mins(pic_height_in_map_units, max_height_in_map_units) << 1 >> sps.frame_mbs_only_flag;
 	if (movemask(set8(profile_idc) == ((u8x16){44, 86, 100, 110, 122, 244})) &&
 		(constraint_set_flags & 1 << 4)) {
-		sps.max_num_reorder_frames = 0;
-		sps.max_dec_frame_buffering = maxs(sps.max_num_ref_frames, 1);
+		sps.max_num_reorder_frames = dec->set.min_reorder_depth;
+		sps.max_dec_frame_buffering = maxs(maxs(sps.max_num_ref_frames, 1), dec->set.min_reorder_depth);
 	} else {
 		int PicSizeInMbs = sps.pic_width_in_mbs * sps.pic_height_in_mbs;
 		int side = maxs(sps.pic_width_in_mbs, sps.pic_height_in_mbs);
@@ -2270,7 +2272,8 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec, Edge264Unr
 		// use fallback value if signalled level is wrong
 		if (PicSizeInMbs > MaxFS[level] || side * side > MaxFS[level] * 8 || sps.max_num_ref_frames > MaxDpbFrames)
 			MaxDpbFrames = 16;
-		sps.max_num_reorder_frames = sps.max_dec_frame_buffering = MaxDpbFrames;
+		sps.max_num_reorder_frames = maxs(MaxDpbFrames, dec->set.min_reorder_depth);
+		sps.max_dec_frame_buffering = maxs(MaxDpbFrames, dec->set.min_reorder_depth);
 	}
 	log_dec(dec, "  max_num_ref_frames: %u\n"
 		"  gaps_in_frame_num_value_allowed_flag: %u\n"

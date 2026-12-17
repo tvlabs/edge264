@@ -200,8 +200,8 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 	int reserved = 0;
 	for (int i = 0; i < sizeof(dec->set.reserved); i++)
 		reserved |= dec->set.reserved[i];
-	if (reserved || dec->set.flags & ~(EDGE264_SET_NONALCOPY | EDGE264_SET_NOREORDER) || dec->set.n_threads > 16 ||
-		dec->set.min_reorder_depth > (dec->set.flags & EDGE264_SET_NOREORDER ? 0 : 16) || dec->set.log_verbosity > 4)
+	if (reserved || dec->set.flags & ~EDGE264_SET_NONALCOPY || dec->set.n_threads > 16 ||
+		dec->set.min_reorder_depth > 16 || dec->set.log_verbosity > 4)
 		return aligned_free(dec), EDGE264_BADPARAM;
 	#ifndef HAS_LOGS
 		if (dec->set.log_verbosity >= 2)
@@ -443,19 +443,13 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out, int borrow) {
 	if (dec->set.n_threads > 1)
 		pthread_mutex_lock(&dec->lock);
 
-	// find lowest to-output POC, excluding current frame, and dropping out-of-order frames
+	// find lowest to-output POC, excluding current frame
 	int64_t lowest_poc = INT64_MAX;
 	for (uint64_t o = dec->to_get_frames; o; o &= o - 1) {
 		int pic = __builtin_ctzll(o);
 		int64_t poc = dec->FieldOrderCnt[pic][0];
-		if (poc == dec->frame_top_poc)
-			continue;
-		if (poc < dec->last_output_poc && dec->output_frames & 1ull << pic && dec->next_deblock_addr[pic] == INT_MAX) {
-			dec->to_get_frames &= ~(1ull << pic);
-			dec->output_frames &= ~(1ull << pic);
-		} else if (poc < lowest_poc) {
+		if (poc != dec->frame_top_poc && poc < lowest_poc)
 			lowest_poc = poc;
-		}
 	}
 
 	// select bumped/non-bumped frames matching this POC
@@ -473,7 +467,6 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out, int borrow) {
 		(pic0 < 0 || (dec->output_frames >> pic0 & 1 && dec->next_deblock_addr[pic0] == INT_MAX)) &&
 		(pic1 < 0 || (dec->output_frames >> pic1 & 1 && dec->next_deblock_addr[pic1] == INT_MAX)))
 	{
-		dec->last_output_poc = lowest_poc;
 		memcpy(out, &dec->out, sizeof(*out)); // GCC-14 crashes on dec->out = format
 		int top = dec->out.frame_crop_offsets[0];
 		int left = dec->out.frame_crop_offsets[3];
@@ -501,6 +494,8 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out, int borrow) {
 		pic1 = pic1 < 0 ? pic0 : pic1;
 		out->return_arg = pic0 | pic1 << 8;
 		out->display_poc = lowest_poc;
+		out->frame_flags = lowest_poc < dec->last_output_poc ? EDGE264_FRM_OUTOFORDER : 0;
+		dec->last_output_poc = lowest_poc > dec->last_output_poc ? lowest_poc : dec->last_output_poc;
 		res = 0;
 		if (!borrow)
 			dec->output_frames &= ~(1ull << pic0 | 1ull << pic1);

@@ -219,8 +219,8 @@ typedef struct {
 	uint8_t frame_mbs_only_flag; // 0..1
 	uint8_t mb_adaptive_frame_field_flag; // 0..1
 	uint8_t direct_8x8_inference_flag; // 0..1
-	uint8_t max_dec_frame_buffering; // 0..16
-	uint8_t max_num_reorder_frames; // 0..16
+	uint8_t max_dec_frame_buffering; // 1..16, possibly raised by min_reorder_depth
+	uint8_t max_num_reorder_frames; // 0..16, possibly raised by min_reorder_depth
 	uint8_t nal_hrd_cpb_cnt; // 0..32, zero when nal_hrd_parameters_present_flag is zero
 	uint8_t vcl_hrd_cpb_cnt; // 0..32, zero when vcl_hrd_parameters_present_flag is zero
 	uint8_t initial_cpb_removal_delay_length; // 1..32
@@ -459,13 +459,6 @@ typedef struct {
  * A frame slot is free for reuse when it is not a reference [anymore], it has
  * been yielded and reclaimed after edge264_get_frame, and it is not being used
  * as a reference in the asynchronous decoding of another frame.
- * 
- * edge264 applies a number of limits on the sizes of the different structures
- * storing frames. Hitting any of these limits will trigger EDGE264_FULL to block
- * until a frame slot is freed:
- * _ number of frames in the DPB (max_dec_frame_buffering)
- * _ number of slots of each view (base_views), a new frame needing one in both
- *   views with MVC, so that ending it can always insert its missing view
  */
 typedef int (*Parser)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
 typedef struct Edge264Decoder {
@@ -510,7 +503,7 @@ typedef struct Edge264Decoder {
 	uint64_t to_get_frames; // bitfield for frames that have not been returned by get_frame yet
 	uint64_t output_frames; // bitfield for frames that have been bumped for output and not returned yet
 	uint64_t erroneous_frames; // bitfield for frames with concealed macroblocks or inferred from a frame_num gap
-	int64_t last_output_poc; // POC of the last frame returned by get_frame, frames below it are dropped (later sequences have higher POCs)
+	int64_t last_output_poc; // highest POC returned by get_frame, frames below it are output with EDGE264_FRM_OUTOFORDER
 	uint32_t FrameIds[64]; // unique identifiers for each frame, incremented in decoding order
 	int32_t FrameNums[64]; // signed to be used along FieldOrderCnt in initial reference ordering
 	int64_t FieldOrderCnt[64][2]; // [pic][top/bottom], upper half is poc_msb of the GOP to keep output in increasing order
@@ -629,6 +622,7 @@ static inline uint32_t hash_frame(uint32_t crc, const Edge264Frame *frame) {
 	memcpy(&f, frame, sizeof(f));
 	memset(&f.stride_Y, 0, offsetof(Edge264Frame, FrameId) - offsetof(Edge264Frame, stride_Y));
 	crc = crc32c(crc, (const uint32_t *)&f.bit_depth_Y, 8);
+	crc = crc32c_u32(crc, f.frame_flags);
 
 	for (int view = 0; view < 2; view++) {
 		const uint8_t * const *planes = view ? f.samples_mvc : f.samples;

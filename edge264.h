@@ -56,7 +56,8 @@ extern "C" {
 #define EDGE264_NOMEM 8
 
 #define EDGE264_SET_NONALCOPY (1 << 0)
-#define EDGE264_SET_NOREORDER (1 << 1)
+
+#define EDGE264_FRM_OUTOFORDER (1 << 2)
 
 typedef struct Edge264Decoder Edge264Decoder;
 
@@ -78,7 +79,7 @@ typedef struct Edge264Settings {
 	uint32_t flags; // EDGE264_SET_* flags
 	uint8_t n_threads; // 0: auto, 1: decode on calling thread, 2..16: decode on worker threads
 	uint8_t max_level; // hard limit on memory (e.g. 480p=31, 720p=32, 1080p=42, 4K=52)
-	uint8_t min_reorder_depth; // 0..16, min acceptable latency (improves threading)
+	uint8_t min_reorder_depth; // 0..16, lower bound on frames held for reordering
 	uint8_t log_verbosity; // 0: none, 1: NAL results, 2: + SEI, 3: + NAL headers, 4: + macroblocks
 	uint8_t reserved[32]; // 0
 } Edge264Settings;
@@ -100,7 +101,8 @@ typedef struct Edge264Frame {
 	uint32_t FrameId_mvc; // second view
 	int16_t frame_crop_offsets[4]; // {top,right,bottom,left}, useful to derive the original frame with 16x16 macroblocks
 	uintptr_t return_arg;
-	int64_t display_poc; // monotonic display order (even across ends of sequence and discards), lower half is PicOrderCnt
+	int64_t display_poc; // always increasing except when flagged OUTOFORDER, lower half is PicOrderCnt
+	uint32_t frame_flags; // EDGE264_FRM_* bits
 } Edge264Frame;
 
 EDGE264_API unsigned edge264_version(void);

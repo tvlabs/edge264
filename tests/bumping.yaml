@@ -136,10 +136,9 @@
 
 
 # S3: no reordering (max_num_reorder_frames=0), each frame is bumped as soon as decoded, so
-# frames with decreasing POCs (violating max_num_reorder_frames) are dropped rather than output
-# out of order.
+# frames with decreasing POCs (violating max_num_reorder_frames) are output late (OUTOFORDER).
 # max_num_reorder_frames=0, max_dec_frame_buffering=1, max_num_ref_frames=1
-# Expected output: 0 6 8
+# Expected output: 0 6 4 2 8, with 4 and 2 late
 
 - {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 1}}
 - {<<: *pps}
@@ -149,9 +148,9 @@
 - {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 6}}
 # POC 4, releases 6
 - {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
-# POC 2, drops 4
+# POC 2, releases 4 (late)
 - {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
-# POC 8, drops 2
+# POC 8, releases 2 (late)
 - {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 8}}
 # end of sequence releases 8
 - {nal_ref_idc: 0, nal_unit_type: 10}
@@ -523,9 +522,9 @@
 
 
 # B5: a late frame (POC 1 after POC 2 was output) still waiting for output when the sequence ends.
-# It must stay dropped when the next sequence starts, whose POCs all come after it.
+# It must be output before the next sequence, whose POCs all come after it.
 # max_num_reorder_frames=1, max_dec_frame_buffering=1, max_num_ref_frames=1
-# Expected output: 0 2, then 0
+# Expected output: 0 2 1, then 0, with 1 late
 
 - {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 1, max_dec_frame_buffering: 1}}
 - {<<: *pps}
@@ -535,7 +534,7 @@
 - {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
 # POC 1, bumps itself then 2 for the full DPB, so it is late
 - {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 1}}
-# end of sequence, keeping the late frame until the next get_frame drops it
+# end of sequence, keeping the late frame for output before the next sequence
 - {nal_ref_idc: 0, nal_unit_type: 10}
 # POC 0 of the next sequence
 - {<<: *idr}

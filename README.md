@@ -235,7 +235,6 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 
 > ```c
 > #define EDGE264_SET_NONALCOPY (1 << 0)
-> #define EDGE264_SET_NOREORDER (1 << 1)
 > 
 > typedef void (*Edge264LogCb)(void *log_ctx, const char *str);
 > typedef void (*Edge264NalCb)(void *nal_ctx, const uint8_t *buf, int ret);
@@ -254,7 +253,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > 	uint32_t flags; // EDGE264_SET_* flags
 > 	uint8_t n_threads; // 0: auto, 1: decode on calling thread, 2..16: decode on worker threads
 > 	uint8_t max_level; // hard limit on memory (e.g. 480p=31, 720p=32, 1080p=42, 4K=52)
-> 	uint8_t min_reorder_depth; // 0..16, min acceptable latency (improves threading)
+> 	uint8_t min_reorder_depth; // 0..16, frames held for reordering at least
 > 	uint8_t log_verbosity; // 0: none, 1: 1 line per NAL, 2: + SEI, 3: + full NAL, 4: + macroblocks
 > 	uint8_t reserved[32]; // 0
 > } Edge264Settings;
@@ -279,7 +278,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 
 <code>int <b>edge264_get_frame</b>(dec, out, borrow)</code>
 
-> Fetch the next frame ready for output.
+> Fetch the next frame ready for output. A frame with a lower `display_poc` than one output before (a stream deeper than its declared reordering depth) is output late with `EDGE264_FRM_OUTOFORDER`.
 > * `Edge264Decoder * dec` - initialized decoding context
 > * `Edge264Frame *out` - a structure that will be filled with data for the frame returned
 > * `int borrow` - if 0 the frame may be accessed until the next call to `edge264_decode_NAL`, otherwise the frame should be explicitly returned with `edge264_return_frame`. Note that access is not exclusive, it may be used concurrently as reference for other frames.
@@ -290,6 +289,8 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > * `EDGE264_BADPARAM` - `dec == NULL` or `out == NULL`
 
 > ```c
+> #define EDGE264_FRM_OUTOFORDER (1 << 2)
+> 
 > typedef struct Edge264Frame {
 > 	const uint8_t *samples[3]; // Y/Cb/Cr planes
 > 	const uint8_t *samples_mvc[3]; // second view
@@ -307,7 +308,8 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > 	uint32_t FrameId_mvc; // second view
 > 	int16_t frame_crop_offsets[4]; // {top,right,bottom,left}, useful to derive the original frame with 16x16 macroblocks
 > 	uintptr_t return_arg;
-> 	int64_t display_poc; // monotonic display order (even across new sequences), lower half is PicOrderCnt
+> 	int64_t display_poc; // display order, increasing (even across new sequences) except on OUTOFORDER frames, lower half is PicOrderCnt
+> 	uint32_t frame_flags; // EDGE264_FRM_* bits
 > } Edge264Frame;
 > ```
 

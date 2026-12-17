@@ -522,6 +522,27 @@
 
 
 
+# B5: a late frame (POC 1 after POC 2 was output) still waiting for output when the sequence ends.
+# It must stay dropped when the next sequence starts, whose POCs all come after it.
+# max_num_reorder_frames=1, max_dec_frame_buffering=1, max_num_ref_frames=1
+# Expected output: 0 2, then 0
+
+- {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 1, max_dec_frame_buffering: 1}}
+- {<<: *pps}
+# POC 0
+- {<<: *idr}
+# POC 2, bumps 0
+- {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+# POC 1, bumps itself then 2 for the full DPB, so it is late
+- {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 1}}
+# end of sequence, keeping the late frame until the next get_frame drops it
+- {nal_ref_idc: 0, nal_unit_type: 10}
+# POC 0 of the next sequence
+- {<<: *idr}
+- {nal_ref_idc: 0, nal_unit_type: 10}
+
+
+
 # B4: pictures with a missing slice. They must be concealed and output, rather than never
 # completing, blocking all output and making the final flush return ENOBUFS forever.
 # Expected output: 0 4 6 8 (no end of sequence, flushed at the end of the stream)

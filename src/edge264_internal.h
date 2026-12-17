@@ -419,8 +419,7 @@ typedef struct {
  * 
  * These fields are divided in four scopes, from outermost to innermost:
  * _ decoder: from edge264_open to edge264_close, spanning all sequences
- * _ sequence: reinits at each flush, end of buffer, end of sequence/stream
- *   NAL, change of frame format in SPS/SSPS
+ * _ sequence: reinits at each end of sequence/stream
  * _ GOP: splits at an IDR frame or after a frame with mmco5
  * _ access unit: active while currPic[0]>=0 or currPic[1]>=0, ends when the
  *   next one starts or at the end of sequence
@@ -508,20 +507,20 @@ typedef struct Edge264Decoder {
 	const char *nal_text; // reason for the result of the current NAL, or NULL if obvious
 	uint16_t log_pos; // next writing position in log_buf
 	char log_buf[9417];
-	
-	// sequence scope (cleared by new_sequence from hH onward, so keep all scopes below)
-	int8_t hH; // last decoded timestamp hours, 0..23
-	int8_t mM; // last decoded timestamp minutes, 0..59
-	int8_t sS; // last decoded timestamp seconds, 0..59
 	uint64_t to_get_frames; // bitfield for frames that have not been returned by get_frame yet
 	uint64_t output_frames; // bitfield for frames that have been bumped for output and not returned yet
 	uint64_t erroneous_frames; // bitfield for frames with concealed macroblocks or inferred from a frame_num gap
-	int64_t last_output_poc; // POC of the last frame returned by get_frame, frames below it are dropped
+	int64_t last_output_poc; // POC of the last frame returned by get_frame, frames below it are dropped (later sequences have higher POCs)
 	uint32_t FrameIds[64]; // unique identifiers for each frame, incremented in decoding order
 	int32_t FrameNums[64]; // signed to be used along FieldOrderCnt in initial reference ordering
 	int64_t FieldOrderCnt[64][2]; // [pic][top/bottom], upper half is poc_msb of the GOP to keep output in increasing order
 	int32_t remaining_mbs[64] __attribute__((aligned(64))); // when 0 all mbs have been decoded yet not deblocked
 	union { int32_t next_deblock_addr[64]; i32x4 next_deblock_addr_v[16]; }; // next CurrMbAddr value for which mbB will be deblocked, when INT_MAX the picture is complete
+	
+	// sequence scope (cleared by end_sequence from hH onward, so keep all scopes below)
+	int8_t hH; // last decoded timestamp hours, 0..23
+	int8_t mM; // last decoded timestamp minutes, 0..59
+	int8_t sS; // last decoded timestamp seconds, 0..59
 	
 	// GOP scope
 	int32_t PrevRefFrameNum[2]; // one per view
@@ -1593,7 +1592,7 @@ static noinline void parse_slice_data_cavlc(Edge264Context *ctx);
 static noinline void parse_slice_data_cabac(Edge264Context *ctx);
 
 // edge264_headers.c
-static int new_sequence(Edge264Decoder *dec);
+static void end_sequence(Edge264Decoder *dec);
 void *edge264_worker_loop(void *d);
 void *edge264_worker_loop_v2(void *d);
 void *edge264_worker_loop_v3(void *d);

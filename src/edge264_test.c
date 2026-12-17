@@ -348,11 +348,19 @@ static int decode_file(const char *name0)
 		moveup = "\e[A\e[K";
 		
 		// decode the entire file and FAIL on any error
-		nal += 3 + (nal[2] == 0); // skip the [0]001 delimiter
+		nal = edge264_find_start_code(nal, end0, 0) + 3; // skip the [0]001 delimiter
 		int res;
 		do {
-			const uint8_t *end = edge264_find_start_code(nal, end0, 0);
-			res = edge264_decode_NAL(d, nal, end, NULL, NULL);
+			if (nal < end0) {
+				const uint8_t *end = edge264_find_start_code(nal, end0, 0);
+				res = edge264_decode_NAL(d, nal, end, NULL, NULL);
+				if (res != ENOBUFS)
+					nal = end + 3;
+			} else {
+				edge264_end_stream(d);
+				res = ENODATA; // marks a complete decoding
+			}
+			// FIXME turn this into a no-loop after 1.0 API
 			while (!edge264_get_frame(d, &out, 0)) {
 				if (conf[0] != NULL && check_frame()) {
 					res = EBADMSG;
@@ -363,10 +371,8 @@ static int decode_file(const char *name0)
 					break;
 				}
 			}
-			if (res != ENOBUFS)
-				nal = end + 3;
 		} while (res == 0 || res == ENOBUFS);
-		edge264_flush(d);
+		edge264_discard_frames(d);
 		if (res == ENOBUFS || (res == ENODATA && conf[0] != NULL && conf[0] != end1))
 			res = EBADMSG;
 		// FIXME interrupt all threads before closing the files!

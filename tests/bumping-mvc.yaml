@@ -1463,8 +1463,10 @@
 
 
 # X3: a 2D coded video sequence then a 3D one (conforming, e.g. a menu before a stereo movie).
-# The 2D frames are all output alone before the SSPS is accepted, then the 3D frames as pairs.
-# Expected output: 0b 2b 4b 0 2 4
+# The SSPS arrives while the last 2D frame (POC 2) is still open, so this frame is converted to 3D
+# and paired with a missing view (ending it before is the application's responsibility), then
+# the 3D frames are output as pairs.
+# Expected output: 0b 2 4b 0 2 4
 
 - {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
 - {<<: *pps}
@@ -1474,7 +1476,7 @@
 - {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
 # AU POC 2, base view only
 - {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
-# the SSPS starts a 3D sequence, returns ENOBUFS then outputs 2b 4b
+# the SSPS converts the open frame to 3D
 - {<<: *ssps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
 - {<<: *pps, pic_parameter_set_id: 1}
 # IDR AU POC 0 in both views
@@ -1493,8 +1495,9 @@
 
 
 # X4: 3D, 2D then 3D coded video sequences, with an end of stream to revert to 2D. Frames of
-# each sequence are output in order and never paired with frames of another sequence.
-# Expected output: 0 2 4 6 8 0b 2b 4b 0 2 4
+# each sequence are output in order and never paired with frames of another sequence, except the
+# last 2D frame (POC 2), still open when the SSPS arrives, which is converted to 3D.
+# Expected output: 0 2 4 6 8 0b 2 4b 0 2 4
 
 - {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
 - {<<: *pps}
@@ -1518,14 +1521,16 @@
 # end of stream, reverts to 2D
 - {nal_ref_idc: 0, nal_unit_type: 11}
 - {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+- {<<: *pps}
 # IDR POC 0 in the base view only
 - {<<: *idr, idr_pic_id: 1}
 # AU POC 4, base view only
 - {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
 # AU POC 2, base view only
 - {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
-# the SSPS starts a 3D sequence
+# the SSPS converts the open frame to 3D
 - {<<: *ssps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
+- {<<: *pps, pic_parameter_set_id: 1}
 # IDR AU POC 0 in both views
 - {<<: *idr}
 - {<<: *idr1}
@@ -1542,12 +1547,11 @@
 
 
 # X6: a 3D stream joined without its first SSPS, so it starts in 2D until the SSPS of the next
-# open GOP, sent between the base and non-base views of its I picture. POC 8 still waits for
-# output then, so the SSPS starts a new sequence: it returns ENOBUFS until 8b and 16b are output,
-# and once resent it must forget them, otherwise the leading pictures 10 12 14 would be dropped
-# for being output late. The non-base view of POC 16 is paired with a non-existing base view.
+# open GOP, sent between the base and non-base views of its I picture. This frame is open, so it
+# is converted to 3D in place while POC 8 still waits for output, and the leading pictures
+# 10 12 14 are output in order.
 # max_num_reorder_frames=2, max_dec_frame_buffering=4
-# Expected output: 0b 4b 8b 16b 10 12 14 16 24
+# Expected output: 0b 4b 8b 10 12 14 16 24
 
 - {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
 - {<<: *pps}
@@ -1557,7 +1561,7 @@
 - {<<: *i, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 8}}
 # AU POC 4, base view only
 - {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
-# AU POC 16, the SSPS returns ENOBUFS then outputs 8b 16b
+# AU POC 16, the SSPS converts it to 3D
 - {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 16}}
 - {<<: *ssps, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
 - {<<: *pps, pic_parameter_set_id: 1}
@@ -1581,11 +1585,10 @@
 
 
 # X7: the non-base view starts in the middle of a coded video sequence, after more than half the
-# range of pic_order_cnt_lsb. The SSPS starts a new sequence although only the open base frame
-# waits for output, since other frames were output before. Both views then derive the same POCs
-# again (48 being read as 48-64=-16 without previous picture), otherwise they would never pair.
+# range of pic_order_cnt_lsb. The SSPS converts the open base frame to 3D although other frames
+# were output before, so both views derive the same POCs from the previous ones of the base view.
 # max_num_reorder_frames=0, max_dec_frame_buffering=2
-# Expected output: 0b 16b 32b 48b -16 -14 -12
+# Expected output: 0b 16b 32b 48 50 52
 
 - {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 2}}
 - {<<: *pps}
@@ -1645,9 +1648,9 @@
 
 
 # X9a: same as X7 with pic_order_cnt_type=1, whose POC derives from frame_num. The non-base view
-# starts after frame_num wrapped (17 coded as 1), so both views must restart from POC 2.
+# starts after frame_num wrapped (17 coded as 1), so both views must continue from POC 34.
 # max_num_reorder_frames=0, max_dec_frame_buffering=2
-# Expected output: 0b 2b 4b ... 34b 2 4 6
+# Expected output: 0b 2b 4b ... 32b 34 36 38
 
 - {<<: *sps, pic_order_cnt_type: 1, delta_pic_order_always_zero_flag: 1, offset_for_non_ref_pic: -1, offset_for_top_to_bottom_field: 0, offsets_for_ref_frames: [2], vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 2}}
 - {<<: *pps}
@@ -1688,7 +1691,7 @@
 
 # X9b: same with pic_order_cnt_type=2.
 # max_num_reorder_frames=0, max_dec_frame_buffering=2
-# Expected output: 0b 2b 4b ... 34b 2 4 6
+# Expected output: 0b 2b 4b ... 32b 34 36 38
 
 - {<<: *sps, pic_order_cnt_type: 2, vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 2}}
 - {<<: *pps}
@@ -1727,12 +1730,10 @@
 
 
 
-# X10: same as X7, with the POC crossing half the range of pic_order_cnt_lsb right after the new
-# sequence. It starts with the non-base view of POC 30 alone, so the base view of POC 34 must
-# take it as previous POC although its access unit has not ended yet. Otherwise it would be read
-# as 34-64=-30 from 0, and the views would never pair.
+# X10: same as X7, with the POC crossing half the range of pic_order_cnt_lsb right after the
+# conversion, so both views of POC 34 must derive it from POC 30 rather than 0 (34-64=-30).
 # max_num_reorder_frames=0, max_dec_frame_buffering=2
-# Expected output: 0b 16b 30b 30 34 36
+# Expected output: 0b 16b 30 34 36
 
 - {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 2}}
 - {<<: *pps}
@@ -1757,19 +1758,18 @@
 
 
 
-# X11: an access unit delimiter ends the first base view before the SSPS, which thus starts a new
-# sequence although a single frame was decoded. Otherwise the base view alone would have POC 7 as
-# previous POC, and the next access unit would get POC 9 in the base view and 9-16=-7 in the
-# non-base view.
+# X11: an access unit delimiter ends the first base view before the SSPS, which switches to 3D
+# without a new sequence. The non-base view starts from the POC state of the base view, otherwise
+# the next access unit would get POC 9 in the base view and 9-16=-7 in the non-base view.
 # max_num_reorder_frames=2, max_dec_frame_buffering=4
-# Expected output: 7b -7 -5 -3
+# Expected output: 7b 9 11 13
 
 - {<<: *sps, log2_max_pic_order_cnt_lsb: 4, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
 - {<<: *pps}
 # AU POC 7, base view only
 - {<<: *i, frame_num: {bits: 4, absolute: 0}, pic_order_cnt: {type: 0, bits: 4, absolute: 7}}
 - {nal_ref_idc: 0, nal_unit_type: 9, primary_pic_type: 7}
-# the SSPS returns ENOBUFS then outputs 7b
+# the SSPS switches to 3D
 - {<<: *ssps, log2_max_pic_order_cnt_lsb: 4, vui_parameters: {<<: *vui, max_num_reorder_frames: 2, max_dec_frame_buffering: 4}}
 - {<<: *pps, pic_parameter_set_id: 1}
 # AU POC 9

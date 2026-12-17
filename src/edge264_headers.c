@@ -767,23 +767,18 @@ static void end_access_unit(Edge264Decoder *dec) {
 
 
 
-static int new_sequence(Edge264Decoder *dec) {
+static void end_sequence(Edge264Decoder *dec) {
 	end_access_unit(dec);
-	// bump all frames, returning ENOBUFS until they are consumed
 	dec->output_frames |= dec->to_get_frames;
 	// FIXME interrupt all threads then wait until they are back to wait
 	while (dec->busy_tasks)
 		pthread_cond_wait(&dec->task_complete, &dec->lock);
-	if (dec->to_get_frames | dec->output_frames)
-		return ENOBUFS;
 	memset((void *)dec + offsetof(Edge264Decoder, hH), 0, sizeof(*dec) - offsetof(Edge264Decoder, hH));
 	dec->poc_msb++;
 	dec->au.currPic[0] = dec->au.currPic[1] = dec->au.spare_frame = -1;
 	dec->PrevRefFrameNum[0] = dec->PrevRefFrameNum[1] = -1;
 	dec->au.inter_view_ref = 1;
 	dec->frame_top_poc = dec->frame_bottom_poc = INT64_MIN;
-	dec->last_output_poc = INT64_MIN;
-	return 0;
 }
 
 
@@ -806,20 +801,15 @@ int ADD_VARIANT(edge264_parse_access_unit_delimiter)(Edge264Decoder *dec, Edge26
 
 
 
-/**
- * Handles end_of_seq_rbsp and end_of_stream_rbsp, the second resetting SPS and
- * SSPS to allow reverting to 2D.
- */
 int ADD_VARIANT(edge264_parse_end_of_sequence)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
 	if (bytes_to_end(&dec->gb) != 0) {
 		dec->nal_text = "unexpected payload";
 		return print_header(dec, EBADMSG);
 	}
-	if (new_sequence(dec))
-		return ENOBUFS;
+	end_sequence(dec);
 	if (dec->nal_unit_type == 11) {
-		memset(dec->sps, 0, sizeof(dec->sps));
-		dec->base_views = UINT64_MAX;
+		memset(dec->sps, 0, sizeof(dec->sps)); // reverts to 2D
+		memset(dec->PPS, 0, (dec->max_pps_id + 1) * sizeof(*dec->PPS));
 	}
 	return print_header(dec, 0);
 }
@@ -2343,21 +2333,29 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec, Edge264Unr
 		int new_format = memcmp(&dec->sps[view].frame_format, &sps.frame_format, 16) != 0;
 		int cap = view || (dec->base_views != UINT64_MAX && !new_format) ? 8 : 16; // each view must fit in 32 slots with MVC
 		sps.max_num_ref_frames = mins(sps.max_num_ref_frames, cap);
-		int single_frame = dec->au.currPic[0] == 0 && dec->last_output_poc == INT64_MIN && unavail_frames(dec) >> 8 == 0; // open, possibly with non-existing ones
+		int to_3d = view && dec->base_views == UINT64_MAX;
+		// start a new sequence on new format or 3D upgrade from incompatible 2D stream
+		int ends_sequence = new_format || sps.max_num_ref_frames < dec->sps[view].max_num_ref_frames ||
+			(to_3d && (dec->sps[0].max_num_ref_frames > cap || unavail_frames(dec) >> 32 != 0));
+		uint64_t waiting = dec->to_get_frames | dec->output_frames;
+		
+		// return early if we need to free frames before proceeding
+		if (ends_sequence && (new_format || to_3d) && waiting != 0) {
+			end_access_unit(dec);
+			dec->output_frames |= dec->to_get_frames;
+			return ENOBUFS;
+		}
 		int spare_frame = -1;
-		// start a new sequence if the format changes, or on the first SSPS unless it follows a single base view (Blu-ray 3D)
-		if (new_format || sps.max_num_ref_frames < dec->sps[view].max_num_ref_frames || (view && dec->base_views == UINT64_MAX && !single_frame)) {
-			if (new_sequence(dec))
-				return ENOBUFS; // SPS should be reparsed after clearing frames, so we don't print it yet
-		} else if (view && dec->base_views == UINT64_MAX) { // the open frame needs a slot for its absent view
+		if (to_3d && !ends_sequence && dec->au.currPic[0] >= 0) { // open AU with 1 frame already
 			if ((ret = alloc_frame(dec, 32, ENOMEM)))
 				return print_header(dec, ret);
 			spare_frame = 32;
 		}
 		
 		// nothing can fail below
+		if (ends_sequence)
+			end_sequence(dec);
 		if (new_format) {
-			// clear the SPS of the other view, keeping the format and DPB limits for inserting missing views
 			Edge264SeqParameterSet *other = &dec->sps[view ^ 1];
 			memset(other, 0, sizeof(*other));
 			memcpy(&other->frame_format, &sps.frame_format, 16); // no struct assignment since GCC-14 may crash
@@ -2370,6 +2368,8 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec, Edge264Unr
 			dec->au.spare_frame = spare_frame;
 			dec->base_views = UINT32_MAX; // until a SPS changes the format
 			dec->sps[0].max_num_ref_frames = mins(dec->sps[0].max_num_ref_frames, cap);
+			dec->PrevRefFrameNum[1] = dec->PrevRefFrameNum[0]; // the non-base view starts from the state of the base view
+			dec->prevPicOrderCnt[1] = dec->prevPicOrderCnt[0];
 		}
 		dec->sps[view] = sps;
 		bump_extra_frames(dec, view, 0); // the DPB and reordering limits may have decreased

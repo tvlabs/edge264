@@ -4,6 +4,8 @@ edge264 is an H.264/AVC cross-platform open-source decoder, focused on **speed**
 
 It grew up as a research effort on new software engineering practices, and is now steadily progressing towards production-readiness, with a target 1.0 release and API-freeze on **29 January 2027** (see the [roadmap](#roadmap)).
 
+⚠️ **The API is currently in transition to 1.0, please pin the [pre-1.0 release tag](https://github.com/tvlabs/edge264/releases/tag/pre-1.0) to keep using the old API.**
+
 ![](README-benchmark.svg)
 
 *Single-threaded benchmark computed by a median of 5 runs of [Big Buck Bunny test video](https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/1080/Big_Buck_Bunny_1080_10s_30MB.mp4), on GitHub-hosted runners with the latest OpenH264 and LibAVC and Ubuntu's FFmpeg (see [benchmarks.yml](.github/workflows/benchmarks.yml)).*
@@ -176,8 +178,15 @@ int main(int argc, char *argv[]) {
 	Edge264Frame frm;
 	int res;
 	do {
-		const uint8_t *start_code = edge264_find_start_code(nal, end, 0);
-		res = edge264_decode_NAL(dec, nal, start_code, NULL, NULL);
+		if (nal < end) {
+			const uint8_t *start_code = edge264_find_start_code(nal, end, 0);
+			res = edge264_decode_NAL(dec, nal, start_code, NULL, NULL);
+			if (res != ENOBUFS)
+				nal = start_code < end ? start_code + 3 : end;
+		} else {
+			edge264_end_stream(dec); // at the end, makes all remaining frames ready for output
+			res = ENODATA;
+		}
 		while (!edge264_get_frame(dec, &frm, 0)) {
 			for (int y = 0; y < frm.height_Y; y++)
 				write(1, frm.samples[0] + y * frm.stride_Y, frm.width_Y);
@@ -186,8 +195,6 @@ int main(int argc, char *argv[]) {
 			for (int y = 0; y < frm.height_C; y++)
 				write(1, frm.samples[2] + y * frm.stride_C, frm.width_C);
 		}
-		if (res != ENOBUFS)
-			nal = start_code < end ? start_code + 3 : end; // at the end, an empty NAL flushes all frames
 	} while (res != ENODATA && res != EINVAL && res != ENOMEM); // skip unsupported or invalid NALs
 	edge264_close(&dec);
 	munmap(buf, st.st_size);
@@ -260,7 +267,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > Decode a single NAL unit of any type.
 > * `Edge264Decoder * dec` - initialized decoding context
 > * `const uint8_t * buf` - first byte of NAL unit (containing `nal_unit_type`)
-> * `const uint8_t * end` - first byte past the buffer (passing `buf >= end` will make all buffered frames ready for output with `edge264_get_frame`)
+> * `const uint8_t * end` - first byte past the buffer (must be greater than `buf`)
 > * `void (* unref_cb)(int ret, void * unref_arg)` (`Edge264UnrefCb`) - if not NULL, a function that may be called from another thread to signal the end of parsing and release the NAL buffer (a reference to the frame is kept only when `edge264_decode_NAL` returns `0`), with `ret` being the result after parsing the slice (`0`, or `EBADMSG` if it turned out to be invalid)
 > * `void * unref_arg` - custom value that will be passed to `unref_cb`
 
@@ -269,11 +276,8 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > * `ENOBUFS` - more frames should be consumed with `edge264_get_frame` before calling the function again with the same NAL
 > * `ENOTSUP` - unsupported stream (decoding may proceed but could return zero frames)
 > * `EBADMSG` - invalid stream (decoding may proceed but could show visual artefacts, if you can check with another decoder that the stream is actually flawless, please consider filing a bug report 🙏)
-> * `EINVAL` - the function was called with `dec == NULL` or `buf == NULL`
-> * `ENODATA` - the function was called with `buf >= end` and there are no frames left to output
+> * `EINVAL` - the function was called with `dec == NULL`, `buf == NULL` or `buf >= end`
 > * `ENOMEM` - `malloc` (or `alloc_cb`) failed to allocate memory
-
-> Note that MVC is enabled after receiving a "Subset sequence parameter set" NAL. A SPS with a new format or an End of Stream NAL sets it back to disabled.
 
 <code>int <b>edge264_get_frame</b>(dec, out, borrow)</code>
 
@@ -305,7 +309,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > 	uint32_t FrameId_mvc; // second view
 > 	int16_t frame_crop_offsets[4]; // {top,right,bottom,left}, useful to derive the original frame with 16x16 macroblocks
 > 	uintptr_t return_arg;
-> 	int64_t display_poc; // monotonic display order (even across flushes), lower half is PicOrderCnt
+> 	int64_t display_poc; // monotonic display order (even across new sequences), lower half is PicOrderCnt
 > } Edge264Frame;
 > ```
 
@@ -315,10 +319,20 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > * `Edge264Decoder * dec` - initialized decoding context
 > * `uintptr_t return_arg` - the value stored inside the frame to return
 
-<code>void <b>edge264_flush</b>(dec)</code>
+<code>void <b>edge264_discard_frames</b>(dec)</code>
 
-> For use when seeking, stop all background processing, flush all delayed frames while keeping them allocated, and clear the internal decoder state.
-> * `Edge264Decoder * dec` - initialized decoding context
+> For use when seeking, stop all background processing and discard all stored and pending frames. Parameter sets are kept, so decoding resumes with the next NALs sent.
+> * `Edge264Decoder * dec` - initialized decoding context, or NULL (no effect)
+
+<code>void <b>edge264_end_sequence</b>(dec)</code>
+
+> Emulates an End of Sequence NAL: end the current frame and make all remaining frames ready for output. All parameter sets are kept. New NALs may be sent right away, their frames come after.
+> * `Edge264Decoder * dec` - initialized decoding context, or NULL (no effect)
+
+<code>void <b>edge264_end_stream</b>(dec)</code>
+
+> Emulates an End of Stream NAL: same as End of Sequence, plus discards all parameter sets (useful with MVC to force reverting to 2D).
+> * `Edge264Decoder * dec` - initialized decoding context, or NULL (no effect)
 
 <code>void <b>edge264_close</b>(pdec)</code>
 
@@ -363,7 +377,6 @@ Be aware that since it is a solo project, pull requests are reviewed on a best-e
 | Two non-ref frames with decreasing POC | All OK, any order | non-ref-dec-poc |
 | Horizontal/vertical cropping leaving zero space | All OK, 1x1 frames | zero-cropping |
 | IDR slice with frame_num>0 | All OK, clamped to 0 | pos-frame-num-idr |
-| A ref that must bump out higher POCs to enter DPB (C.4.5.2) | All OK, the late ref is dropped rather than output out of order | poc-out-of-order |
 | Two ref frames with the same frame_num but differing POC, then a third frame referencing both |  |  |
 | Gap in frame_num while gaps_in_frame_num_value_allowed_flag=0 |  |  |
 | Stream starting with non-IDR I frame |  |  |

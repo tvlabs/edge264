@@ -326,14 +326,40 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 
 
 
-void edge264_flush(Edge264Decoder *dec) {
+void edge264_end_sequence(Edge264Decoder *dec) {
+	if (dec == NULL)
+		return;
+	if (dec->set.n_threads > 1)
+		pthread_mutex_lock(&dec->lock);
+	end_sequence(dec);
+	if (dec->set.n_threads > 1)
+		pthread_mutex_unlock(&dec->lock);
+}
+
+
+
+void edge264_end_stream(Edge264Decoder *dec) {
+	if (dec == NULL)
+		return;
+	if (dec->set.n_threads > 1)
+		pthread_mutex_lock(&dec->lock);
+	end_sequence(dec);
+	memset(dec->sps, 0, sizeof(dec->sps)); // reverts to 2D
+	memset(dec->PPS, 0, (dec->max_pps_id + 1) * sizeof(*dec->PPS));
+	if (dec->set.n_threads > 1)
+		pthread_mutex_unlock(&dec->lock);
+}
+
+
+
+void edge264_discard_frames(Edge264Decoder *dec) {
 	if (dec == NULL)
 		return;
 	if (dec->set.n_threads > 1)
 		pthread_mutex_lock(&dec->lock);
 	dec->to_get_frames = dec->output_frames = 0; // discard all frames rather than outputting them
 	dec->frame_top_poc = INT64_MIN; // and skip end_access_unit
-	new_sequence(dec);
+	end_sequence(dec);
 	if (dec->set.n_threads > 1)
 		pthread_mutex_unlock(&dec->lock);
 }
@@ -365,18 +391,10 @@ void edge264_close(Edge264Decoder **pdec) {
 int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *end, Edge264UnrefCb unref_cb, void *unref_arg)
 {
 	// initial checks before parsing
-	if (dec == NULL || buf == NULL)
+	if (dec == NULL || buf == NULL || buf >= end)
 		return EINVAL;
 	if (dec->set.n_threads > 1)
 		pthread_mutex_lock(&dec->lock);
-	
-	// reset sequence at the end of buffer
-	if (__builtin_expect(buf >= end, 0)) {
-		int ret = new_sequence(dec);
-		if (dec->set.n_threads > 1)
-			pthread_mutex_unlock(&dec->lock);
-		return ret ?: ENODATA;
-	}
 	
 	// prefill the bitstream cache while parsing the NAL byte header
 	dec->gb.cpb_off = buf - end;
@@ -460,8 +478,8 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out, int borrow) {
 		int top = dec->out.frame_crop_offsets[0];
 		int left = dec->out.frame_crop_offsets[3];
 		int offY = top * dec->out.stride_Y + (dec->out.bit_depth_Y == 8 ? left : left << 1);
-		int topC = dec->sps[0].chroma_format_idc == 3 ? top : top >> 1;
-		int leftC = dec->sps[0].chroma_format_idc == 1 ? left >> 1 : left;
+		int topC = dec->out.height_C == dec->out.height_Y ? top : top >> 1;
+		int leftC = dec->out.width_C == dec->out.width_Y ? left : left >> 1;
 		int offC = dec->plane_size_Y + topC * dec->out.stride_C + (dec->out.bit_depth_C == 8 ? leftC : leftC << 1);
 		if (pic0 >= 0) {
 			assert(dec->to_get_frames & dec->output_frames & 1ull << pic0);

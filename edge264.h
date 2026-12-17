@@ -92,7 +92,7 @@ typedef struct Edge264Frame {
 	uint32_t FrameId_mvc; // second view
 	int16_t frame_crop_offsets[4]; // {top,right,bottom,left}, useful to derive the original frame with 16x16 macroblocks
 	uintptr_t return_arg;
-	int64_t display_poc; // monotonic display order (even across flushes), lower half is PicOrderCnt
+	int64_t display_poc; // monotonic display order (even across ends of sequence and discards), lower half is PicOrderCnt
 } Edge264Frame;
 
 EDGE264_API unsigned edge264_version(void);
@@ -100,7 +100,9 @@ EDGE264_API const char *edge264_version_string(void);
 EDGE264_API const uint8_t *edge264_find_start_code(const uint8_t *buf, const uint8_t *end, int four_byte);
 EDGE264_API int edge264_open(Edge264Decoder **pdec, const Edge264Settings *s);
 EDGE264_API void edge264_close(Edge264Decoder **pdec);
-EDGE264_API void edge264_flush(Edge264Decoder *dec);
+EDGE264_API void edge264_end_sequence(Edge264Decoder *dec);
+EDGE264_API void edge264_end_stream(Edge264Decoder *dec);
+EDGE264_API void edge264_discard_frames(Edge264Decoder *dec);
 EDGE264_API int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *end, Edge264UnrefCb unref_cb, void *unref_arg);
 EDGE264_API int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out, int borrow);
 EDGE264_API void edge264_return_frame(Edge264Decoder *dec, uintptr_t return_arg);

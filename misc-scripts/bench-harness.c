@@ -71,11 +71,20 @@ int main(int argc, char *argv[]) {
 	int64_t cpu = 0, proc0 = now_ns(CLOCK_PROCESS_CPUTIME_ID), wall0 = now_ns(CLOCK_MONOTONIC);
 	const uint8_t *nal = edge264_find_start_code(buf, end0, 0);
 	nal += 3 + (nal + 2 < end0 && nal[2] == 0);
-	int res;
+	static const uint8_t end_of_seq[1] = {10}; // drains since 1.0 API step 8, older versions drain on an empty NAL
+	int res, ended = 0;
 	do {
 		int64_t t0 = now_ns(CLOCK_THREAD_CPUTIME_ID);
-		const uint8_t *end = edge264_find_start_code(nal, end0, 0);
-		res = edge264_decode_NAL(dec, nal, end, NULL, NULL);
+		const uint8_t *end = end0;
+		if (nal < end0) {
+			end = edge264_find_start_code(nal, end0, 0);
+			res = edge264_decode_NAL(dec, nal, end, NULL, NULL);
+		} else if (ended == 0) {
+			res = edge264_decode_NAL(dec, end_of_seq, end_of_seq + 1, NULL, NULL);
+			ended = res != ENOBUFS;
+		} else {
+			res = edge264_decode_NAL(dec, end0, end0, NULL, NULL); // ENODATA before step 8, EINVAL since
+		}
 		while (!edge264_get_frame(dec, &out, 0)) {
 			cpu += now_ns(CLOCK_THREAD_CPUTIME_ID) - t0;
 			frames++;
@@ -84,7 +93,7 @@ int main(int argc, char *argv[]) {
 			t0 = now_ns(CLOCK_THREAD_CPUTIME_ID);
 		}
 		cpu += now_ns(CLOCK_THREAD_CPUTIME_ID) - t0;
-		if (res != ENOBUFS)
+		if (res != ENOBUFS && nal < end0)
 			nal = end + 3;
 	} while (res == 0 || res == ENOBUFS);
 	int64_t wall = now_ns(CLOCK_MONOTONIC) - wall0;
@@ -107,5 +116,5 @@ int main(int argc, char *argv[]) {
 		printf(" crc=%08x", crc);
 	printf("\n");
 	free(buf);
-	return res == ENODATA ? 0 : 1;
+	return res == ENODATA || res == EINVAL ? 0 : 1;
 }

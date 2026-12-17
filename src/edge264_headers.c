@@ -478,11 +478,11 @@ void *ADD_VARIANT(edge264_worker_loop)(void *arg) {
 			c.mb_skip_run = -1;
 			parse_slice_data_cavlc(&c);
 			if (c.t.gb.msb_cache != (size_t)1 << (SIZE_BIT - 1) || bytes_to_end(&c.t.gb) != -1)
-				ret = EBADMSG;
+				ret = EDGE264_BADSTREAM;
 		} else {
 			// cabac_alignment_one_bit gives a good probability to catch random errors.
 			if (cabac_start(&c)) {
-				ret = EBADMSG; // FIXME error_flag
+				ret = EDGE264_BADSTREAM; // FIXME error_flag
 				c.samples_mb[0] = c.samples_mb[1] = c.samples_mb[2] = NULL;
 				c._mb = NULL, c._mbA = c._mbB = c._mbC = c._mbD = c.mbCol = NULL;
 			} else {
@@ -494,7 +494,7 @@ void *ADD_VARIANT(edge264_worker_loop)(void *arg) {
 				parse_slice_data_cabac(&c);
 				// rbsp_stop_one_bit was consumed in cabac_terminate, and the possibility of cabac_zero_word implies we cannot require reaching end
 				if (c.t.gb.msb_cache || (c.t.gb.lsb_cache & (c.t.gb.lsb_cache - 1)))
-					ret = EBADMSG; // FIXME error_flag
+					ret = EDGE264_BADSTREAM; // FIXME error_flag
 			}
 		}
 		if (c.t.unref_cb)
@@ -804,7 +804,7 @@ int ADD_VARIANT(edge264_parse_access_unit_delimiter)(Edge264Decoder *dec, Edge26
 int ADD_VARIANT(edge264_parse_end_of_sequence)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
 	if (bytes_to_end(&dec->gb) != 0) {
 		dec->nal_text = "unexpected payload";
-		return print_header(dec, EBADMSG);
+		return print_header(dec, EDGE264_BADSTREAM);
 	}
 	end_sequence(dec);
 	if (dec->nal_unit_type == 11) {
@@ -1283,10 +1283,10 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 	if ((dec->gb.oob && (dec->nal_text = "out-of-bounds value")) ||
 		(!sps->log2_max_frame_num && (dec->nal_text = au.view_id ? "missing subset SPS" : "missing SPS")) ||
 		(!dec->PPS[au.pic_parameter_set_id].num_ref_idx_active[0] && (dec->nal_text = "missing PPS")))
-		return print_header(dec, EBADMSG); // exit now if SPS/PPS wasn't initialized or starting mb is wrong
+		return print_header(dec, EDGE264_BADSTREAM); // exit now if SPS/PPS wasn't initialized or starting mb is wrong
 	if (t->slice_type > 2) {
 		dec->nal_text = "SP/SI slice";
-		return print_header(dec, ENOTSUP); // exit now if the rest of the slice can't be correctly parsed
+		return print_header(dec, EDGE264_NOTSUP); // exit now if the rest of the slice can't be correctly parsed
 	}
 	t->pps = dec->PPS[au.pic_parameter_set_id];
 	
@@ -1370,7 +1370,7 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 		// a frame starts only with one free slot per view, so that ending it never fails
 		uint64_t avail = ~unavail_frames(dec);
 		if ((avail & side) == 0 || (other && (avail & other) == 0))
-			return ENOBUFS; // exit here if we must wait for get_frame to consume and return a frame slot
+			return EDGE264_FULL; // exit here if we must wait for get_frame to consume and return a frame slot
 		while (avail = ~unavail_frames(dec) & ~depended_frames(dec), (avail & side) == 0 || (other && (avail & other) == 0))
 			pthread_cond_wait(&dec->task_complete, &dec->lock);
 		pic = __builtin_ctzll(avail & side);
@@ -1470,15 +1470,15 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 	if ((dec->gb.oob && (dec->nal_text = "out-of-bounds value")) ||
 		(pic == dec->au.currPic[au.view_id] && dec->next_deblock_addr[pic] == INT_MAX && (dec->nal_text = "frame already complete")) ||
 		(no_refs && !not_enough_slots && (dec->nal_text = "no reference frame")))
-		return print_header(dec, EBADMSG);
+		return print_header(dec, EDGE264_BADSTREAM);
 	for (uint64_t o = 1ull << pic | au.local_gap_pics | (uint64_t)(au.spare_frame >= 0) << (au.spare_frame & 63); o; o &= o - 1) {
 		int id = __builtin_ctzll(o), view = ~dec->base_views >> id & 1;
-		int errno_on_fail = id - __builtin_ctzll(dec->base_views ^ -view) <= dec->sps[view].max_dec_frame_buffering ? ENOMEM : ENOBUFS;
+		int errno_on_fail = id - __builtin_ctzll(dec->base_views ^ -view) <= dec->sps[view].max_dec_frame_buffering ? EDGE264_NOMEM : EDGE264_FULL;
 		if ((ret = alloc_frame(dec, id, errno_on_fail)))
 			return print_header(dec, ret);
 	}
 	if (not_enough_slots)
-		return ENOBUFS; // wait for get_frame to consume and return frame slots
+		return EDGE264_FULL; // wait for get_frame to consume and return frame slots
 	
 	// commit the slice updates to the decoder state
 	if (dec->au.currPic[au.view_id] >= 0 ? pic != dec->au.currPic[au.view_id] : au.currPic[au.view_id ^ 1] != dec->au.currPic[au.view_id ^ 1])
@@ -1544,7 +1544,7 @@ int ADD_VARIANT(edge264_parse_nal_unit_header_extension)(Edge264Decoder *dec, Ed
 	log_dec(dec, "  svc_extension_flag: %u%s\n", u >> 23, unsup_if(u >> 23));
 	int ret = 0;
 	if (u >> 23) {
-		ret = ENOTSUP, dec->nal_text = "SVC";
+		ret = EDGE264_NOTSUP, dec->nal_text = "SVC";
 	} else {
 		dec->IdrPicFlag = u >> 22 & 1 ^ 1;
 		dec->inter_view_flag = u >> 1 & 1;
@@ -1671,7 +1671,7 @@ int ADD_VARIANT(edge264_parse_pic_parameter_set)(Edge264Decoder *dec,  Edge264Un
 	pps.bottom_field_pic_order_in_frame_present_flag = get_u1(&dec->gb);
 	int num_slice_groups = get_ue16(&dec->gb, 7) + 1;
 	if (num_slice_groups > 1)
-		ret = ENOTSUP, dec->nal_text = "slice groups (FMO)";
+		ret = EDGE264_NOTSUP, dec->nal_text = "slice groups (FMO)";
 	log_dec(dec, "  pic_parameter_set_id: %u\n"
 		"  entropy_coding_mode_flag: %u # %s\n"
 		"  bottom_field_pic_order_in_frame_present_flag: %u\n"
@@ -1695,7 +1695,7 @@ int ADD_VARIANT(edge264_parse_pic_parameter_set)(Edge264Decoder *dec,  Edge264Un
 	pps.constrained_intra_pred_flag = get_u1(&dec->gb);
 	int redundant_pic_cnt_present_flag = get_u1(&dec->gb);
 	if (redundant_pic_cnt_present_flag)
-		ret = ENOTSUP, dec->nal_text = "redundant pictures";
+		ret = EDGE264_NOTSUP, dec->nal_text = "redundant pictures";
 	log_dec(dec, "  num_ref_idx_default_active: {l0: %u, l1: %u}\n"
 		"  weighted_pred_flag: %u # %s\n"
 		"  weighted_bipred_idc: %u # %s\n"
@@ -1720,7 +1720,7 @@ int ADD_VARIANT(edge264_parse_pic_parameter_set)(Edge264Decoder *dec,  Edge264Un
 		pps.pic_scaling_matrix_present_flag = get_u1(&dec->gb);
 		if (pps.pic_scaling_matrix_present_flag) {
 			if (!dec->sps[0].log2_max_frame_num) // fail if we need an SPS
-				ret = EBADMSG, dec->nal_text = "missing SPS";
+				ret = EDGE264_BADSTREAM, dec->nal_text = "missing SPS";
 			log_dec(dec, "  pic_scaling_matrix:\n");
 			parse_scaling_lists(dec, pps.weightScale4x4_v, pps.weightScale8x8_v, pps.transform_8x8_mode_flag, dec->sps[0].chroma_format_idc);
 		}
@@ -1732,12 +1732,12 @@ int ADD_VARIANT(edge264_parse_pic_parameter_set)(Edge264Decoder *dec,  Edge264Un
 	// decoding errors have more precedence over unsupported features (in case errors enabled them)
 	if ((dec->gb.oob && (dec->nal_text = "out-of-bounds value")) ||
 		((unsigned)(bytes_to_end(&dec->gb) + 2) > 2 && (dec->nal_text = "wrong NAL size")))
-		ret = EBADMSG;
+		ret = EDGE264_BADSTREAM;
 	if (ret == 0 && pic_parameter_set_id > dec->max_pps_id) {
 		int count = 2 << (31 - __builtin_clz(pic_parameter_set_id));
 		Edge264PicParameterSet *PPS = aligned_alloc(16, count * sizeof(*PPS));
 		if (PPS == NULL) {
-			ret = ENOMEM;
+			ret = EDGE264_NOMEM;
 		} else {
 			memcpy(PPS, dec->PPS, (dec->max_pps_id + 1) * sizeof(*PPS));
 			memset(PPS + dec->max_pps_id + 1, 0, (count - 1 - dec->max_pps_id) * sizeof(*PPS));
@@ -2002,7 +2002,7 @@ static int parse_seq_parameter_set_mvc_extension(Edge264Decoder *dec, int profil
 	log_dec(dec, "]%s\n", unsup_if(num_views != 2));
 	if (num_views != 2) {
 		dec->nal_text = "MVC with other than two views";
-		return ENOTSUP;
+		return EDGE264_NOTSUP;
 	}
 	
 	// inter-view refs are ignored since we always add them anyway
@@ -2042,7 +2042,7 @@ static int parse_seq_parameter_set_mvc_extension(Edge264Decoder *dec, int profil
 	}
 	if (profile_idc == 134) { // unsupported until streams actually use it
 		dec->nal_text = "MFC";
-		return ENOTSUP;
+		return EDGE264_NOTSUP;
 	}
 	return 0;
 }
@@ -2175,7 +2175,7 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec, Edge264Unr
 		log_dec(dec, "  chroma_format_idc: %u # %s%s\n",
 			sps.chroma_format_idc, chroma_format_idc_names[sps.chroma_format_idc], unsup_if(sps.chroma_format_idc != 1));
 		if (sps.chroma_format_idc != 1) {
-			ret = ENOTSUP, dec->nal_text = "chroma format other than 4:2:0";
+			ret = EDGE264_NOTSUP, dec->nal_text = "chroma format other than 4:2:0";
 			if (sps.chroma_format_idc == 3) {
 				int separate_colour_plane_flag = get_u1(&dec->gb);
 				sps.ChromaArrayType = separate_colour_plane_flag ? 0 : 3;
@@ -2185,13 +2185,13 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec, Edge264Unr
 		}
 		sps.BitDepth_Y = 8 + get_ue16(&dec->gb, 6);
 		if (sps.BitDepth_Y > 8)
-			ret = ENOTSUP, dec->nal_text = "bit depth above 8";
+			ret = EDGE264_NOTSUP, dec->nal_text = "bit depth above 8";
 		sps.BitDepth_C = 8 + get_ue16(&dec->gb, 6);
 		if (sps.BitDepth_C > 8)
-			ret = ENOTSUP, dec->nal_text = "bit depth above 8";
+			ret = EDGE264_NOTSUP, dec->nal_text = "bit depth above 8";
 		sps.qpprime_y_zero_transform_bypass_flag = get_u1(&dec->gb);
 		if (sps.qpprime_y_zero_transform_bypass_flag)
-			ret = ENOTSUP, dec->nal_text = "lossless transform bypass";
+			ret = EDGE264_NOTSUP, dec->nal_text = "lossless transform bypass";
 		log_dec(dec, "  bit_depth: {luma: %u, chroma: %u}%s\n"
 			"  qpprime_y_zero_transform_bypass_flag: %u%s\n",
 			sps.BitDepth_Y, sps.BitDepth_C, unsup_if(sps.BitDepth_Y + sps.BitDepth_C != 16),
@@ -2252,9 +2252,9 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec, Edge264Unr
 	int pic_height_in_map_units = get_ue16(&dec->gb, 1054) + 1;
 	sps.frame_mbs_only_flag = get_u1(&dec->gb);
 	if (!sps.frame_mbs_only_flag)
-		ret = ENOTSUP, dec->nal_text = "interlaced coding";
+		ret = EDGE264_NOTSUP, dec->nal_text = "interlaced coding";
 	if (sps.pic_width_in_mbs > 1023)
-		ret = ENOTSUP, dec->nal_text = "width above 16368";
+		ret = EDGE264_NOTSUP, dec->nal_text = "width above 16368";
 	int max_height_in_map_units = (139264 / sps.pic_width_in_mbs) << sps.frame_mbs_only_flag >> 1;
 	sps.pic_height_in_mbs = mins(pic_height_in_map_units, max_height_in_map_units) << 1 >> sps.frame_mbs_only_flag;
 	if (movemask(set8(profile_idc) == ((u8x16){44, 86, 100, 110, 122, 244})) &&
@@ -2318,7 +2318,7 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec, Edge264Unr
 	if (dec->nal_unit_type == 15) {
 		if ((profile_idc != 118 && profile_idc != 128 && profile_idc != 134 && (dec->nal_text = "subset SPS of a non-MVC profile")) ||
 			(get_u1(&dec->gb), parse_seq_parameter_set_mvc_extension(dec, profile_idc)))
-			return print_header(dec, ENOTSUP); // we shouldn't parse any further thus exit now
+			return print_header(dec, EDGE264_NOTSUP); // we shouldn't parse any further thus exit now
 		if (get_u1(&dec->gb))
 			parse_mvc_vui_parameters_extension(dec, &sps);
 		get_u1(&dec->gb);
@@ -2327,7 +2327,7 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec, Edge264Unr
 	// check if the SPS can be committed
 	if ((dec->gb.oob && (dec->nal_text = "out-of-bounds value")) ||
 		((unsigned)(bytes_to_end(&dec->gb) + 2) > 2 && (dec->nal_text = "wrong NAL size")))
-		ret = EBADMSG;
+		ret = EDGE264_BADSTREAM;
 	if (ret == 0) {
 		int view = dec->nal_unit_type != 7;
 		int new_format = memcmp(&dec->sps[view].frame_format, &sps.frame_format, 16) != 0;
@@ -2343,11 +2343,11 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec, Edge264Unr
 		if (ends_sequence && (new_format || to_3d) && waiting != 0) {
 			end_access_unit(dec);
 			dec->output_frames |= dec->to_get_frames;
-			return ENOBUFS;
+			return EDGE264_FULL;
 		}
 		int spare_frame = -1;
 		if (to_3d && !ends_sequence && dec->au.currPic[0] >= 0) { // open AU with 1 frame already
-			if ((ret = alloc_frame(dec, 32, ENOMEM)))
+			if ((ret = alloc_frame(dec, 32, EDGE264_NOMEM)))
 				return print_header(dec, ret);
 			spare_frame = 32;
 		}

@@ -461,7 +461,7 @@ typedef struct {
  * as a reference in the asynchronous decoding of another frame.
  * 
  * edge264 applies a number of limits on the sizes of the different structures
- * storing frames. Hitting any of these limits will trigger ENOBUFS to block
+ * storing frames. Hitting any of these limits will trigger EDGE264_FULL to block
  * until a frame slot is freed:
  * _ number of frames in the DPB (max_dec_frame_buffering)
  * _ number of slots of each view (base_views), a new frame needing one in both
@@ -1465,16 +1465,12 @@ static always_inline uint64_t get_relative_time_us() {
 /**
  * Logging functions
  */
-static int ret_to_idx(int ret) {
-	u8x16 retcodes = {0, ENOBUFS, ENOTSUP, EBADMSG, EINVAL, ENODATA, ENOMEM, ENOMSG};
-	return __builtin_ctz(movemask((u8x16)set8(ret) == retcodes) | 1 << 8);
-}
 static const char *ret_to_str(int ret) {
-	static const char *retnames[] = {"0", "ENOBUFS", "ENOTSUP", "EBADMSG", "EINVAL", "ENODATA", "ENOMEM", "ENOMSG", "Unknown"};
-	return retnames[ret_to_idx(ret)];
+	static const char *retnames[] = {"0", "NEWFORMAT", "FULL", "NOFRAME", "WOULDBLOCK", "NOTSUP", "BADSTREAM", "BADPARAM", "NOMEM", "Unknown"};
+	return retnames[minu(ret, 9)];
 }
 static noinline int print_header(Edge264Decoder *dec, int ret) {
-	if (dec->set.log_verbosity >= 1 && ret != ENOBUFS) {
+	if (dec->set.log_verbosity >= 1 && ret != EDGE264_FULL) {
 		if (dec->log_pos < sizeof(dec->log_buf))
 			dec->log_pos += snprintf(dec->log_buf + dec->log_pos, sizeof(dec->log_buf) - dec->log_pos,
 				dec->nal_text ? "%snal_result: {code: %s, text: %s}\n" : "%snal_result: {code: %s}\n",

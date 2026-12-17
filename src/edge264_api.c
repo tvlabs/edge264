@@ -126,7 +126,7 @@ static int ignore_NAL(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_
 
 static int unsup_NAL(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
 	dec->nal_text = nal_unit_type_names[dec->nal_unit_type];
-	return print_header(dec, ENOTSUP);
+	return print_header(dec, EDGE264_NOTSUP);
 }
 
 
@@ -189,11 +189,11 @@ const char *edge264_version_string(void) {
 
 int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 	if (pdec == NULL)
-		return EINVAL;
+		return EDGE264_BADPARAM;
 	*pdec = NULL;
 	Edge264Decoder *dec = aligned_alloc(64, sizeof(*dec)); // maximal SIMD type alignment used in edge264
 	if (dec == NULL)
-		return ENOMEM;
+		return EDGE264_NOMEM;
 	memset(dec, 0, sizeof(*dec));
 	if (settings != NULL)
 		dec->set = *settings;
@@ -202,10 +202,10 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 		reserved |= dec->set.reserved[i];
 	if (reserved || dec->set.flags & ~(EDGE264_SET_NONALCOPY | EDGE264_SET_NOREORDER) || dec->set.n_threads > 16 ||
 		dec->set.min_reorder_depth > (dec->set.flags & EDGE264_SET_NOREORDER ? 0 : 16) || dec->set.log_verbosity > 4)
-		return aligned_free(dec), EINVAL;
+		return aligned_free(dec), EDGE264_BADPARAM;
 	#ifndef HAS_LOGS
 		if (dec->set.log_verbosity >= 2)
-			return aligned_free(dec), ENOTSUP;
+			return aligned_free(dec), EDGE264_NOTSUP;
 	#endif
 	if (dec->set.log_cb == NULL)
 		dec->set.log_verbosity = 0;
@@ -214,7 +214,7 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 		dec->set.free_cb = internal_free;
 	}
 	if ((dec->PPS = aligned_alloc(16, sizeof(*dec->PPS))) == NULL)
-		return aligned_free(dec), ENOMEM;
+		return aligned_free(dec), EDGE264_NOMEM;
 	memset(dec->PPS, 0, sizeof(*dec->PPS));
 	dec->log_base_us = get_relative_time_us();
 	dec->au.currPic[0] = dec->au.currPic[1] = dec->au.spare_frame = -1;
@@ -321,7 +321,7 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 	}
 	aligned_free(dec->PPS);
 	aligned_free(dec);
-	return ENOMEM;
+	return EDGE264_NOMEM;
 }
 
 
@@ -392,7 +392,7 @@ int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *e
 {
 	// initial checks before parsing
 	if (dec == NULL || buf == NULL || buf >= end)
-		return EINVAL;
+		return EDGE264_BADPARAM;
 	if (dec->set.n_threads > 1)
 		pthread_mutex_lock(&dec->lock);
 	
@@ -424,7 +424,7 @@ int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *e
 	assert(__builtin_popcountll(dec->to_get_frames & ~dec->output_frames & ~dec->base_views) <= dec->sps[1].max_num_reorder_frames);
 	assert(__builtin_popcountll(dpb_frames(dec, 0)) <= dec->sps[0].max_dec_frame_buffering);
 	assert(__builtin_popcountll(dpb_frames(dec, 1)) <= dec->sps[1].max_dec_frame_buffering);
-	if (ret != ENOBUFS && dec->nal_unit_type != 14)
+	if (ret != EDGE264_FULL && dec->nal_unit_type != 14)
 		dec->inter_view_flag = 1; // inferred without prefix NAL (G.7.4.1.1)
 	
 	// on non-slice successful return we release the NAL buffer
@@ -439,7 +439,7 @@ int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *e
 
 int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out, int borrow) {
 	if (dec == NULL || out == NULL)
-		return EINVAL;
+		return EDGE264_BADPARAM;
 	if (dec->set.n_threads > 1)
 		pthread_mutex_lock(&dec->lock);
 
@@ -468,7 +468,7 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out, int borrow) {
 	}
 
 	// output if pic0 or pic1 is set and all of them are bumped and fully decoded
-	int pic0 = pics[0], pic1 = pics[1], res = ENOMSG;
+	int pic0 = pics[0], pic1 = pics[1], res = EDGE264_NOFRAME;
 	if ((pic0 >= 0 || pic1 >= 0) &&
 		(pic0 < 0 || (dec->output_frames >> pic0 & 1 && dec->next_deblock_addr[pic0] == INT_MAX)) &&
 		(pic1 < 0 || (dec->output_frames >> pic1 & 1 && dec->next_deblock_addr[pic1] == INT_MAX)))

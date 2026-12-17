@@ -1,7 +1,7 @@
 static int parse_buffering_period(Edge264Decoder *dec) {
 	get_ue16(&dec->gb, 31);
 	if (!dec->sps[0].log2_max_frame_num) // if SPS wasn't initialized
-		return EBADMSG;
+		return EDGE264_BADSTREAM;
 	log_dec(dec, "%sdelay_bits: %u\n", dec->sei_indent, dec->sps[0].initial_cpb_removal_delay_length);
 	if (dec->sps[0].nal_hrd_cpb_cnt)
 		log_dec(dec, "%snal_hrd_cpbs:\n", dec->sei_indent);
@@ -149,14 +149,14 @@ int ADD_VARIANT(edge264_parse_sei)(Edge264Decoder *dec, Edge264UnrefCb unref_cb,
 		log_dec(dec, "%s- sei_type: %s (%u)\n", dec->sei_indent + 2,
 			sei_type_names[minu(payloadType, 3)], payloadType);
 		Edge264GetBits start = dec->gb;
-		int ret = payloadType < 3 ? parse_sei_message[payloadType](dec) : ENOTSUP;
+		int ret = payloadType < 3 ? parse_sei_message[payloadType](dec) : EDGE264_NOTSUP;
 		if (dec->gb.oob)
-			ret = EBADMSG;
+			ret = EDGE264_BADSTREAM;
 		dec->gb = start;
 		while (bytes_to_end(&dec->gb) < 0 && payloadSize-- > 0)
 			get_uv(&dec->gb, 8);
 		if (bytes_to_end(&dec->gb) >= 0) // payload overrunning rbsp_trailing_bits
-			ret = EBADMSG;
+			ret = EDGE264_BADSTREAM;
 		print_sei(dec, ret);
 	}
 	return 0;

@@ -28,7 +28,6 @@
 #ifndef edge264_H
 #define edge264_H
 
-#include <errno.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -46,6 +45,15 @@ extern "C" {
 #define EDGE264_VERSION_MAJOR 1
 #define EDGE264_VERSION_MINOR 0
 #define EDGE264_VERSION_PATCH 0
+
+#define EDGE264_NEWFORMAT 1
+#define EDGE264_FULL 2
+#define EDGE264_NOFRAME 3
+#define EDGE264_WOULDBLOCK 4
+#define EDGE264_NOTSUP 5
+#define EDGE264_BADSTREAM 6
+#define EDGE264_BADPARAM 7
+#define EDGE264_NOMEM 8
 
 #define EDGE264_SET_NONALCOPY (1 << 0)
 #define EDGE264_SET_NOREORDER (1 << 1)

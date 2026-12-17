@@ -181,11 +181,11 @@ int main(int argc, char *argv[]) {
 		if (nal < end) {
 			const uint8_t *start_code = edge264_find_start_code(nal, end, 0);
 			res = edge264_decode_NAL(dec, nal, start_code, NULL, NULL);
-			if (res != ENOBUFS)
+			if (res != EDGE264_FULL)
 				nal = start_code < end ? start_code + 3 : end;
 		} else {
 			edge264_end_stream(dec); // at the end, makes all remaining frames ready for output
-			res = ENODATA;
+			res = -1;
 		}
 		while (!edge264_get_frame(dec, &frm, 0)) {
 			for (int y = 0; y < frm.height_Y; y++)
@@ -195,7 +195,7 @@ int main(int argc, char *argv[]) {
 			for (int y = 0; y < frm.height_C; y++)
 				write(1, frm.samples[2] + y * frm.stride_C, frm.width_C);
 		}
-	} while (res != ENODATA && res != EINVAL && res != ENOMEM); // skip unsupported or invalid NALs
+	} while (res >= 0 && res < EDGE264_BADPARAM); // skip unsupported or invalid NALs
 	edge264_close(&dec);
 	munmap(buf, st.st_size);
 	close(fd);
@@ -206,7 +206,7 @@ int main(int argc, char *argv[]) {
 
 # API reference
 
-The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Calls on a given decoder must not be made concurrently from several threads.
+The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Calls on a given decoder must not be made concurrently from several threads. `int` functions return 0 on success, or one of the `EDGE264_*` positive codes listed in increasing order with each function.
 
 <code>unsigned <b>edge264_version</b>()</code>
 
@@ -231,9 +231,9 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 
 > Return codes:
 > * `0` - success
-> * `EINVAL` - `dec == NULL`, or an out-of-range field
-> * `ENOTSUP` - `log_verbosity >= 2` while the library was built without the `logs` variant
-> * `ENOMEM` - the allocation of the context or the creation of worker threads failed
+> * `EDGE264_NOTSUP` - `log_verbosity >= 2` while the library was built without the `logs` variant
+> * `EDGE264_BADPARAM` - `pdec == NULL`, or an out-of-range field
+> * `EDGE264_NOMEM` - the allocation of the context or the creation of worker threads failed
 
 > ```c
 > #define EDGE264_SET_NONALCOPY (1 << 0)
@@ -268,16 +268,16 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > * `Edge264Decoder * dec` - initialized decoding context
 > * `const uint8_t * buf` - first byte of NAL unit (containing `nal_unit_type`)
 > * `const uint8_t * end` - first byte past the buffer (must be greater than `buf`)
-> * `void (* unref_cb)(int ret, void * unref_arg)` (`Edge264UnrefCb`) - if not NULL, a function that may be called from another thread to signal the end of parsing and release the NAL buffer (a reference to the frame is kept only when `edge264_decode_NAL` returns `0`), with `ret` being the result after parsing the slice (`0`, or `EBADMSG` if it turned out to be invalid)
+> * `void (* unref_cb)(int ret, void * unref_arg)` (`Edge264UnrefCb`) - if not NULL, a function that may be called from another thread to signal the end of parsing and release the NAL buffer (a reference to the frame is kept only when `edge264_decode_NAL` returns `0`), with `ret` being the result after parsing the slice (`0`, or `EDGE264_BADSTREAM` if it turned out to be invalid)
 > * `void * unref_arg` - custom value that will be passed to `unref_cb`
 
 > Return codes:
 > * `0` - success
-> * `ENOBUFS` - more frames should be consumed with `edge264_get_frame` before calling the function again with the same NAL
-> * `ENOTSUP` - unsupported stream (decoding may proceed but could return zero frames)
-> * `EBADMSG` - invalid stream (decoding may proceed but could show visual artefacts, if you can check with another decoder that the stream is actually flawless, please consider filing a bug report 🙏)
-> * `EINVAL` - the function was called with `dec == NULL`, `buf == NULL` or `buf >= end`
-> * `ENOMEM` - `malloc` (or `alloc_cb`) failed to allocate memory
+> * `EDGE264_FULL` - the decoder holds too many frames: get a frame with `edge264_get_frame`, then resend the same NAL
+> * `EDGE264_NOTSUP` - the NAL uses a feature or range limit that edge264 does not support, it was ignored
+> * `EDGE264_BADSTREAM` - the NAL is invalid, it was ignored and its frames are concealed
+> * `EDGE264_BADPARAM` - `dec == NULL`, `buf == NULL` or `buf >= end`
+> * `EDGE264_NOMEM` - `malloc` (or `alloc_cb`) failed, the call had no effect and may be retried
 
 <code>int <b>edge264_get_frame</b>(dec, out, borrow)</code>
 
@@ -286,10 +286,10 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > * `Edge264Frame *out` - a structure that will be filled with data for the frame returned
 > * `int borrow` - if 0 the frame may be accessed until the next call to `edge264_decode_NAL`, otherwise the frame should be explicitly returned with `edge264_return_frame`. Note that access is not exclusive, it may be used concurrently as reference for other frames.
 
-> Return codes are:
-> * `0` on success (one frame is returned)
-> * `EINVAL` if the function was called with `dec == NULL` or `out == NULL`
-> * `ENOMSG` if there is no frame to output at the moment
+> Return codes:
+> * `0` - success (one frame is returned)
+> * `EDGE264_NOFRAME` - no frame to output now (after `edge264_end_sequence` or `edge264_end_stream`: no frame left)
+> * `EDGE264_BADPARAM` - `dec == NULL` or `out == NULL`
 
 > ```c
 > typedef struct Edge264Frame {
@@ -432,7 +432,7 @@ Be aware that since it is a solo project, pull requests are reviewed on a best-e
 | qpprime_y_zero_transform_bypass_flag=1 |  |  |
 | All scaling lists default/fallback rules and repeated values for all indices, with residual macroblock |  |  |
 | log2_max_frame_num=4 and a frame referencing another with the same frame_num%4 |  |  |
-| Every unsupported feature should return ENOTSUP and log its reason in `nal_result` |  |  |
+| Every unsupported feature should return EDGE264_NOTSUP and log its reason in `nal_result` |  |  |
 
 | CAVLC tests | Expected | Test files |
 | --- | --- | --- |

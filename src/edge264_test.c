@@ -18,6 +18,9 @@
 #endif
 #include "edge264_internal.h"
 
+#define COMPLETE -1 // local results of a file, besides the codes of edge264_decode_NAL
+#define FLAGGED -2
+
 
 
 /**
@@ -354,44 +357,44 @@ static int decode_file(const char *name0)
 			if (nal < end0) {
 				const uint8_t *end = edge264_find_start_code(nal, end0, 0);
 				res = edge264_decode_NAL(d, nal, end, NULL, NULL);
-				if (res != ENOBUFS)
+				if (res != EDGE264_FULL)
 					nal = end + 3;
 			} else {
 				edge264_end_stream(d);
-				res = ENODATA; // marks a complete decoding
+				res = COMPLETE;
 			}
 			// FIXME turn this into a no-loop after 1.0 API
 			while (!edge264_get_frame(d, &out, 0)) {
 				if (conf[0] != NULL && check_frame()) {
-					res = EBADMSG;
+					res = EDGE264_BADSTREAM;
 					break;
 				} else if (display && draw_frame()) {
-					res = ENODATA;
+					res = COMPLETE;
 					quit = 1;
 					break;
 				}
 			}
-		} while (res == 0 || res == ENOBUFS);
+		} while (res == 0 || res == EDGE264_FULL);
 		edge264_discard_frames(d);
-		if (res == ENOBUFS || (res == ENODATA && conf[0] != NULL && conf[0] != end1))
-			res = EBADMSG;
+		if (res == EDGE264_FULL || (res == COMPLETE && conf[0] != NULL && conf[0] != end1))
+			res = EDGE264_BADSTREAM;
 		// FIXME interrupt all threads before closing the files!
 		
 		// print the file that was decoded
-		count_pass += res == ENODATA;
-		count_unsup += res == ENOTSUP;
-		count_fail += res == EBADMSG;
-		count_flag += res == ESRCH;
-		if (res == ENODATA && print_passed) {
+		count_pass += res == COMPLETE;
+		count_unsup += res == EDGE264_NOTSUP;
+		count_fail += res == EDGE264_BADSTREAM;
+		count_flag += res == FLAGGED;
+		if (res == COMPLETE && print_passed) {
 			printf("%s%s: " GREEN "PASS" RESET "\n", moveup, name0);
 			moveup = "";
-		} else if (res == ENOTSUP && print_unsupported) {
+		} else if (res == EDGE264_NOTSUP && print_unsupported) {
 			printf("%s%s: " YELLOW "UNSUPPORTED" RESET "\n", moveup, name0);
 			moveup = "";
-		} else if (res == EBADMSG && print_failed) {
+		} else if (res == EDGE264_BADSTREAM && print_failed) {
 			printf("%s%s: " RED "FAIL" RESET "\n", moveup, name0);
 			moveup = "";
-		} else if (res == ESRCH) {
+		} else if (res == FLAGGED) {
 			printf("%s%s: " BLUE "FLAGGED" RESET "\n", moveup, name0);
 			moveup = "";
 		}

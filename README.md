@@ -1,6 +1,6 @@
 # edge264
 
-edge264 is an H.264/AVC cross-platform open-source decoder, focused on **speed** and **core simplicity** (for easy tuning to various needs).
+edge264 is an H.264/AVC cross-platform open-source decoder, focused on **speed** and **core simplicity** (so anyone can tune it to their needs).
 
 It grew up as a research effort on new software engineering practices, and is now steadily progressing towards production-readiness, with a target 1.0 release and API-freeze on **29 January 2027** (see the [roadmap](#roadmap)).
 
@@ -136,9 +136,7 @@ A test suite of conformance streams, non-regression streams and unit tests is in
 ```sh
 make conformance # optional, download the conformance bitstreams (~270 MB)
 make check
-./edge264_check -ky # optional, also compare frames to sibling .yuv files when present, and keep going after failures
-make SANITIZE=address,undefined check # optional, with sanitizers
-make validate CBMC=/path/to/cbmc # optional, formal proofs of selected functions (needs a fixed CBMC build such as https://github.com/traffaillac/cbmc)
+make validate CBMC=/path/to/cbmc # optional, formal proofs of selected functions
 ```
 
 For more advanced debugging and display, the program `edge264_test` can browse files in a given directory, decoding each `<video>.264` file and comparing its output with each sibling file `<video>.yuv` if found. To compare against the reference decoded frames of the AVCv1, FRExt and MVC [conformance bitstreams](https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/), download their archives from ITU and extract the `.264` and `.yuv` files into a single directory (e.g. `./yuv`, then run `./edge264_test yuv`). Currently 110/224 files are decoded without errors, the rest using yet unsupported features.
@@ -342,7 +340,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 
 # Programming techniques
 
-edge264 carries a goal of experimenting and disseminating programming techniques unusual in state-of-the-art decoders. These techniques were presented at [FOSDEM'24](https://fosdem.org/2024/schedule/event/fosdem-2024-2931-innovations-in-h-264-avc-software-decoding-architecture-and-optimization-of-a-block-based-video-decoder-to-reach-10-faster-speed-and-3x-code-reduction-over-the-state-of-the-art-/), [FOSDEM'25](https://fosdem.org/2025/schedule/event/fosdem-2025-5455-more-innovations-in-h-264-avc-software-decoding/) and [FOSDEM'26](https://fosdem.org/2026/schedule/event/ADXJMU-innovations-with-yaml-cabac-simd-in-h264-decoding/).
+edge264 carries a goal of experimenting unusual programming techniques, to keep pushing performance and robustness as far as possible. These techniques were presented at [FOSDEM'24](https://fosdem.org/2024/schedule/event/fosdem-2024-2931-innovations-in-h-264-avc-software-decoding-architecture-and-optimization-of-a-block-based-video-decoder-to-reach-10-faster-speed-and-3x-code-reduction-over-the-state-of-the-art-/), [FOSDEM'25](https://fosdem.org/2025/schedule/event/fosdem-2025-5455-more-innovations-in-h-264-avc-software-decoding/) and [FOSDEM'26](https://fosdem.org/2026/schedule/event/ADXJMU-innovations-with-yaml-cabac-simd-in-h264-decoding/).
 
 1. [Single header file](src/edge264_internal.h) - It contains all struct definitions, common constants and enums, SIMD aliases, inline functions and macros, and exported functions for each source file. To understand the code base you should look at this file first.
 2. [Code blocks instead of functions](src/edge264_slice.c) - The main decoding loop is a forward pipeline designed as a DAG loosely resembling hardware decoders, with nodes being non-inlined functions and edges being tail calls. It helps share code branches wherever possible, thus reduces code size to help fit in L1 cache.

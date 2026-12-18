@@ -74,7 +74,7 @@ Not planned: flexible macroblock ordering, redundant slices, SI/SP slices, data 
 
 # Platforms
 
-Target system support currently includes **macOS**, **Linux**, **Windows** and **WebAssembly**. Automated tests run on macOS, Linux and WebAssembly, and Windows CI is planned before 1.0.
+Target system support currently includes **Windows**, **macOS**, **Linux** and **WebAssembly**. Automated tests run on Windows, macOS, Linux and WebAssembly.
 
 Processor support depends on the compiler used (GNU GCC or LLVM Clang). edge264 can choose among 4 backends, the last one supporting every other little-endian CPU by relying on [Clang vector extensions](https://clang.llvm.org/docs/LanguageExtensions.html#vectors-and-extended-vectors).
 

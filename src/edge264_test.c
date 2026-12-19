@@ -203,9 +203,9 @@ static int draw_frame()
 {
 	// create or resize the window if necessary
 	int has_second_view = out.samples_mvc[0] != NULL;
-	if (width != out.width_Y || height != out.height_Y || mvc_display != has_second_view) {
-		width = out.width_Y;
-		height = out.height_Y;
+	if (width != out.fmt.width || height != out.fmt.height || mvc_display != has_second_view) {
+		width = out.fmt.width;
+		height = out.fmt.height;
 		mvc_display = has_second_view;
 		if (window == NULL) {
 			SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
@@ -224,11 +224,11 @@ static int draw_frame()
 	}
 	
 	// upload the image to a texture and render!
-	SDL_UpdateYUVTexture(texture0, NULL, out.samples[0], out.stride_Y, out.samples[1], out.stride_C, out.samples[2], out.stride_C);
+	SDL_UpdateYUVTexture(texture0, NULL, out.samples[0], out.fmt.stride_Y, out.samples[1], out.fmt.stride_C, out.samples[2], out.fmt.stride_C);
 	SDL_RenderClear(renderer);
 	SDL_RenderCopy(renderer, texture0, NULL, NULL);
 	if (mvc_display) {
-		SDL_UpdateYUVTexture(texture1, NULL, out.samples_mvc[0], out.stride_Y, out.samples_mvc[1], out.stride_C, out.samples_mvc[2], out.stride_C);
+		SDL_UpdateYUVTexture(texture1, NULL, out.samples_mvc[0], out.fmt.stride_Y, out.samples_mvc[1], out.fmt.stride_C, out.samples_mvc[2], out.fmt.stride_C);
 		SDL_RenderCopy(renderer, texture1, NULL, NULL);
 	}
 	SDL_RenderPresent(renderer);
@@ -256,38 +256,39 @@ static int check_frame()
 	}
 	
 	// check that each macroblock matches the conformance buffer
-	int cropt = out.frame_crop_offsets[0];
-	int cropr = out.frame_crop_offsets[1];
-	int cropb = out.frame_crop_offsets[2];
-	int cropl = out.frame_crop_offsets[3];
-	int pic_width_in_mbs = (cropl + out.width_Y + cropr) >> 4;
-	int pic_height_in_mbs = (cropt + out.height_Y + cropb) >> 4;
+	int cropt = out.fmt.crop_offsets[0];
+	int cropr = out.fmt.crop_offsets[1];
+	int cropb = out.fmt.crop_offsets[2];
+	int cropl = out.fmt.crop_offsets[3];
+	int pic_width_in_mbs = (cropl + out.fmt.width + cropr) >> 4;
+	int pic_height_in_mbs = (cropt + out.fmt.height + cropb) >> 4;
+	int depth = out.fmt.bit_depth > 8;
+	int shiftX = out.fmt.chroma_format_idc < 3, shiftY = out.fmt.chroma_format_idc < 2;
+	size_t size_Y = ((size_t)out.fmt.width << depth) * out.fmt.height;
+	size_t size_C = ((size_t)out.fmt.width >> shiftX << depth) * (out.fmt.height >> shiftY);
 	for (int view = 0; view < 2 && conf[view] != NULL; view += 1) {
-		unsigned id = view ? out.FrameId_mvc : out.FrameId;
 		for (int row = 0; row < pic_height_in_mbs; row += 1) {
 			for (int col = 0; col < pic_width_in_mbs; col += 1) {
 				for (int iYCbCr = 0; iYCbCr < 3; iYCbCr++) {
-					int stride = (iYCbCr == 0) ? out.stride_Y : out.stride_C;
-					int depth = (iYCbCr == 0 ? out.bit_depth_Y : out.bit_depth_C) > 8;
-					int sh_width = (iYCbCr > 0 && out.width_C < out.width_Y);
-					int sh_height = (iYCbCr > 0 && out.height_C < out.height_Y);
+					int stride = (iYCbCr == 0) ? out.fmt.stride_Y : out.fmt.stride_C;
+					int sh_width = iYCbCr > 0 ? shiftX : 0;
+					int sh_height = iYCbCr > 0 ? shiftY : 0;
 					const uint8_t *p = (view ? out.samples_mvc : out.samples)[iYCbCr];
 					const uint8_t *q = conf[view] +
-						(iYCbCr > 0) * (out.bit_depth_Y == 8 ? out.width_Y : out.width_Y << 1) * out.height_Y +
-						(iYCbCr > 1) * (out.bit_depth_C == 8 ? out.width_C : out.width_C << 1) * out.height_C;
+						(iYCbCr > 0) * size_Y + (iYCbCr > 1) * size_C;
 					int xl = maxs(col * 16 - cropl, 0) >> sh_width;
-					int xr = mins(col * 16 - cropl + 16, out.width_Y) >> sh_width;
+					int xr = mins(col * 16 - cropl + 16, out.fmt.width) >> sh_width;
 					int invalid = 0;
-					for (int y = maxs(row * 16 - cropt, 0) >> sh_height; xl < xr && y < mins(row * 16 - cropt + 16, out.height_Y) >> sh_height; y++)
-						invalid |= memcmp(p + y * stride + (xl << depth), q + y * (out.width_Y >> sh_width << depth) + (xl << depth), (xr - xl) << depth);
+					for (int y = maxs(row * 16 - cropt, 0) >> sh_height; xl < xr && y < mins(row * 16 - cropt + 16, out.fmt.height) >> sh_height; y++)
+						invalid |= memcmp(p + y * stride + (xl << depth), q + y * (out.fmt.width >> sh_width << depth) + (xl << depth), (xr - xl) << depth);
 					if (invalid) {
 						printf("Erroneous macroblock (id %u, row %d, column %d, %s plane):\n",
-							id, row, col, (iYCbCr == 0) ? "Luma" : (iYCbCr == 1) ? "Cb" : "Cr");
+							out.decode_order, row, col, (iYCbCr == 0) ? "Luma" : (iYCbCr == 1) ? "Cb" : "Cr");
 						for (int y = (row * 16 - cropt) >> sh_height; y < (row * 16 - cropt + 16) >> sh_height; y++) {
 							for (int x = (col * 16 - cropl) >> sh_width; x < (col * 16 - cropl + 16) >> sh_width; x++) {
 								// FIXME 16 bit
-								printf(y < 0 || y >= out.height_Y >> sh_height || x < 0 || x >= out.width_Y >> sh_width ? "    " :
-									p[y * stride + x] == q[y * (out.width_Y >> sh_width) + x] ? " %3d" :
+								printf(y < 0 || y >= out.fmt.height >> sh_height || x < 0 || x >= out.fmt.width >> sh_width ? "    " :
+									p[y * stride + x] == q[y * (out.fmt.width >> sh_width) + x] ? " %3d" :
 									RED " %3d" RESET, p[y * stride + x]);
 							}
 							printf("\n");
@@ -295,8 +296,8 @@ static int check_frame()
 						printf("Expected macroblock:\n");
 						for (int y = (row * 16 - cropt) >> sh_height; y < (row * 16 - cropt + 16) >> sh_height; y++) {
 							for (int x = (col * 16 - cropl) >> sh_width; x < (col * 16 - cropl + 16) >> sh_width; x++) {
-								printf(y < 0 || y >= out.height_Y >> sh_height || x < 0 || x >= out.width_Y >> sh_width ? "    " :
-									" %3d", q[y * (out.width_Y >> sh_width) + x]);
+								printf(y < 0 || y >= out.fmt.height >> sh_height || x < 0 || x >= out.fmt.width >> sh_width ? "    " :
+									" %3d", q[y * (out.fmt.width >> sh_width) + x]);
 							}
 							printf("\n");
 						}
@@ -306,9 +307,7 @@ static int check_frame()
 				}
 			}
 		}
-		conf[view] +=
-			(out.bit_depth_Y == 8 ? out.width_Y : out.width_Y << 1) * out.height_Y +
-			(out.bit_depth_C == 8 ? out.width_C : out.width_C << 1) * out.height_C * 2;
+		conf[view] += size_Y + size_C * 2;
 	}
 	return 0;
 }
@@ -358,7 +357,7 @@ static int decode_file(const char *name0)
 				size_t size = edge264_find_start_code(nal, end0 - nal, 0);
 				// may read up to the next 16-byte boundary after the NAL, which is safe but reported by AddressSanitizer on unpadded buffers
 				res = edge264_decode_nal(d, nal, size, NULL, NULL);
-				if (res != EDGE264_FULL)
+				if (res < EDGE264_FULL)
 					nal += size + 3;
 			} else {
 				edge264_end_stream(d);
@@ -375,9 +374,9 @@ static int decode_file(const char *name0)
 					break;
 				}
 			}
-		} while (res == 0 || res == EDGE264_FULL);
+		} while (res == 0 || res == EDGE264_FULL || res == EDGE264_DRAINFORMAT);
 		edge264_discard_frames(d);
-		if (res == EDGE264_FULL || (res == COMPLETE && conf[0] != NULL && conf[0] != end1))
+		if (res == COMPLETE && conf[0] != NULL && conf[0] != end1)
 			res = EDGE264_BADSTREAM;
 		// FIXME interrupt all threads before closing the files!
 		

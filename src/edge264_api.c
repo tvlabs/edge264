@@ -78,7 +78,7 @@ size_t edge264_find_start_code(
 
 
 
-void *edge264_internal_alloc(void *alloc_ctx, size_t size, size_t align, void **alloc_ref) {
+void *edge264_internal_alloc(void *alloc_ctx, size_t size, size_t align, const Edge264Format *format, void **alloc_ref) {
 	void *ptr = aligned_alloc(align, size);
 	if (ptr != NULL)
 		memset(ptr, 128, size);
@@ -449,7 +449,7 @@ int edge264_decode_nal(Edge264Decoder *dec, const uint8_t *buf, size_t size, voi
 	assert(__builtin_popcountll(dpb_frames(dec, 1)) <= dec->sps[1].max_dec_frame_buffering);
 	
 	// give back the NAL if it was consumed, unless a task took charge of it
-	if (dec->set.nal_cb != NULL && dec->gb.end != NULL && ret != EDGE264_FULL && ret < EDGE264_BADPARAM)
+	if (dec->set.nal_cb != NULL && dec->gb.end != NULL && ret < EDGE264_FULL)
 		dec->set.nal_cb(dec->set.nal_ctx, dec->gb.nal_ref, ret);
 	if (dec->set.n_threads > 1)
 		pthread_mutex_unlock(&dec->lock);
@@ -499,36 +499,43 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out) {
 		(pic0 < 0 || (dec->output_frames & 1ull << pic0 && dec->next_deblock_addr[pic0] == INT_MAX)) &&
 		(pic1 < 0 || (dec->output_frames & 1ull << pic1 && dec->next_deblock_addr[pic1] == INT_MAX)))
 	{
-		memcpy(out, &dec->out, sizeof(*out)); // GCC-14 crashes on dec->out = format
-		int top = dec->out.frame_crop_offsets[0];
-		int left = dec->out.frame_crop_offsets[3];
-		int offY = top * dec->out.stride_Y + (dec->out.bit_depth_Y == 8 ? left : left << 1);
-		int topC = dec->out.height_C == dec->out.height_Y ? top : top >> 1;
-		int leftC = dec->out.width_C == dec->out.width_Y ? left : left >> 1;
-		int offC = dec->plane_size_Y + topC * dec->out.stride_C + (dec->out.bit_depth_C == 8 ? leftC : leftC << 1);
+		memset(out, 0, sizeof(*out));
+		out->fmt = dec->format;
+		out->fmt.is_mvc = pic1 >= 0; // 0 for frames preceding the first SSPS
+		int top = out->fmt.crop_offsets[0];
+		int left = out->fmt.crop_offsets[3];
+		int offY = top * out->fmt.stride_Y + (left << (out->fmt.bit_depth > 8));
+		int topC = top >> (out->fmt.chroma_format_idc == 1);
+		int leftC = left >> (out->fmt.chroma_format_idc < 3);
+		int offC = dec->plane_size_Y + topC * out->fmt.stride_C + (leftC << (out->fmt.bit_depth > 8));
 		if (pic0 >= 0) {
-			assert(dec->to_get_frames & dec->output_frames & 1ull << pic0);
-			dec->to_get_frames &= ~(1ull << pic0);
-			dec->output_frames &= ~(1ull << pic0);
 			out->samples[0] = dec->samples_buffers[pic0] + offY;
 			out->samples[1] = dec->samples_buffers[pic0] + offC;
-			out->samples[2] = dec->samples_buffers[pic0] + offC + (dec->out.stride_C >> 1);
-			out->FrameId = dec->FrameIds[pic0];
+			out->samples[2] = dec->samples_buffers[pic0] + offC + (out->fmt.stride_C >> 1);
 			out->alloc_ref = dec->alloc_refs[pic0];
 		}
 		if (pic1 >= 0) {
-			assert(dec->to_get_frames & dec->output_frames & 1ull << pic1);
-			dec->to_get_frames &= ~(1ull << pic1);
-			dec->output_frames &= ~(1ull << pic1);
 			out->samples_mvc[0] = dec->samples_buffers[pic1] + offY;
 			out->samples_mvc[1] = dec->samples_buffers[pic1] + offC;
-			out->samples_mvc[2] = dec->samples_buffers[pic1] + offC + (dec->out.stride_C >> 1);
-			out->FrameId_mvc = dec->FrameIds[pic1];
+			out->samples_mvc[2] = dec->samples_buffers[pic1] + offC + (out->fmt.stride_C >> 1);
 			out->alloc_ref_mvc = dec->alloc_refs[pic1];
 		}
-		out->frame_ref = dec->frame_refs[pic0 >= 0 ? pic0 : pic1];
-		out->display_poc = lowest_poc;
-		out->frame_flags = lowest_poc < dec->last_output_poc ? EDGE264_FRM_OUTOFORDER : 0;
+		int first = pic0 < 0 || (pic1 >= 0 && (int32_t)(dec->FrameIds[pic1] - dec->FrameIds[pic0]) < 0) ? pic1 : pic0;
+		uint64_t views = (pic0 >= 0 ? 1ull << pic0 : 0) | (pic1 >= 0 ? 1ull << pic1 : 0);
+		int64_t bottom_poc = dec->FieldOrderCnt[first][1];
+		out->display_order = lowest_poc;
+		out->frame_ref = dec->frame_refs[first];
+		out->decode_order = dec->FrameIds[first];
+		out->frame_flags = (dec->erroneous_frames & views ? EDGE264_FRM_CONCEALED : 0) |
+			(lowest_poc < dec->last_output_poc ? EDGE264_FRM_OUTOFORDER : 0) |
+			(dec->slice_type_frames[0] & views ? EDGE264_FRM_HASPSLICE : 0) |
+			(dec->slice_type_frames[1] & views ? EDGE264_FRM_HASBSLICE : 0) |
+			(dec->slice_type_frames[2] & views ? EDGE264_FRM_HASISLICE : 0) |
+			(lowest_poc != bottom_poc ? EDGE264_FRM_INTERLACED : 0) |
+			(lowest_poc < bottom_poc ? EDGE264_FRM_TOPFIELDFIRST : 0);
+		assert((dec->to_get_frames & dec->output_frames & views) == views);
+		dec->to_get_frames &= ~views;
+		dec->output_frames &= ~views;
 		dec->last_output_poc = lowest_poc > dec->last_output_poc ? lowest_poc : dec->last_output_poc;
 		res = 0;
 	}

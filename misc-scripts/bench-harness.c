@@ -71,7 +71,7 @@ int main(int argc, char *argv[]) {
 		if (nal < end0) {
 			size_t nal_size = edge264_find_start_code(nal, end0 - nal, 0);
 			res = edge264_decode_nal(dec, nal, nal_size, NULL, NULL);
-			if (res != EDGE264_FULL)
+			if (res < EDGE264_FULL)
 				nal += nal_size + 3;
 		} else {
 			edge264_end_stream(dec);
@@ -85,7 +85,7 @@ int main(int argc, char *argv[]) {
 			t0 = now_ns(CLOCK_THREAD_CPUTIME_ID);
 		}
 		cpu += now_ns(CLOCK_THREAD_CPUTIME_ID) - t0;
-	} while (res == 0 || res == EDGE264_FULL);
+	} while (res == 0 || res == EDGE264_FULL || res == EDGE264_DRAINFORMAT);
 	int64_t wall = now_ns(CLOCK_MONOTONIC) - wall0;
 	edge264_close(&dec);
 	int64_t proc = now_ns(CLOCK_PROCESS_CPUTIME_ID) - proc0;

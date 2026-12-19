@@ -198,18 +198,11 @@ static Edge264Macroblock unavail_mb = {
  * trailing_bits are detected.
  */
 typedef struct {
-	union {
-		struct {
-			uint8_t chroma_format_idc; // 0..3
-			uint8_t ChromaArrayType; // 0..3
-			uint8_t BitDepth_Y; // 8..14
-			uint8_t BitDepth_C;
-			uint16_t pic_width_in_mbs; // 1..1023
-			uint16_t pic_height_in_mbs; // 1..1055
-			uint16_t frame_crop_offsets[4]; // {top,right,bottom,left}
-		};
-		i8x16 frame_format;
-	};
+	Edge264Format fmt; // reorder_depth, max_frame_buffers and is_mvc stay 0 as they depend on both views
+	uint8_t ChromaArrayType; // 0..3
+	uint8_t BitDepth_C; // 8..14
+	uint16_t pic_width_in_mbs; // 1..1023
+	uint16_t pic_height_in_mbs; // 1..1055
 	uint8_t qpprime_y_zero_transform_bypass_flag; // 0..1
 	uint8_t log2_max_frame_num; // 4..16
 	uint8_t pic_order_cnt_type; // 0..2
@@ -500,7 +493,7 @@ typedef struct Edge264Decoder {
 	Edge264Settings set;
 	Edge264SeqParameterSet sps[2]; // [view]
 	uint64_t base_views; // static positions of base (vs non-base) slots, lower 32 bits once a SSPS is received
-	Edge264Frame out; // frame format, changed along with the fields below only by set_frame_format
+	Edge264Format format; // kept after an end of stream for the frames still pending
 	uint64_t log_base_us; // timestamp of decoder initialization
 	const char *sei_indent; // indentation of SEI fields in logs
 	const char *nal_text; // reason for the result of the current NAL, or NULL if obvious
@@ -509,6 +502,7 @@ typedef struct Edge264Decoder {
 	uint64_t to_get_frames; // bitfield for frames that have not been returned by get_frame yet
 	uint64_t output_frames; // bitfield for frames that have been bumped for output and not returned by get_frame yet
 	uint64_t erroneous_frames; // bitfield for frames with concealed macroblocks or inferred from a frame_num gap
+	uint64_t slice_type_frames[3]; // [slice_type], bitfields for frames with at least one slice of each type
 	int64_t last_output_poc; // highest POC returned by get_frame, frames below it are output with EDGE264_FRM_OUTOFORDER
 	void *frame_refs[64]; // values of frame_ref for the first slice of each frame, shared by both views
 	uint32_t FrameIds[64]; // unique identifiers for each frame, incremented in decoding order
@@ -624,22 +618,21 @@ static inline uint32_t crc32c(uint32_t crc, const uint32_t *buf, size_t n) {
 }
 
 static inline uint32_t hash_frame(uint32_t crc, const Edge264Frame *frame) {
-	_Static_assert(offsetof(Edge264Frame, frame_crop_offsets) + 8 - offsetof(Edge264Frame, bit_depth_Y) == 32, "fields must fill 8 words");
-	Edge264Frame f;
-	memcpy(&f, frame, sizeof(f));
-	memset(&f.stride_Y, 0, offsetof(Edge264Frame, FrameId) - offsetof(Edge264Frame, stride_Y));
-	crc = crc32c(crc, (const uint32_t *)&f.bit_depth_Y, 8);
-	crc = crc32c_u32(crc, f.frame_flags);
-	crc = crc32c_u32(crc, (uintptr_t)f.frame_ref);
+	crc = crc32c_u32(crc, frame->display_order);
+	crc = crc32c_u32(crc, frame->display_order >> 32);
+	crc = crc32c_u32(crc, (uintptr_t)frame->frame_ref);
+	crc = crc32c_u32(crc, frame->decode_order);
+	crc = crc32c_u32(crc, frame->frame_flags);
+	crc = crc32c(crc, (const uint32_t *)&frame->fmt, sizeof(frame->fmt) / 4);
 
 	for (int view = 0; view < 2; view++) {
-		const uint8_t * const *planes = view ? f.samples_mvc : f.samples;
+		const uint8_t * const *planes = view ? frame->samples_mvc : frame->samples;
 		if (planes[0] == NULL)
 			continue;
 		for (int iYCbCr = 0; iYCbCr < 3; iYCbCr++) {
-			int row = iYCbCr == 0 ? f.width_Y << (f.bit_depth_Y > 8) : f.width_C << (f.bit_depth_C > 8);
-			int height = iYCbCr == 0 ? f.height_Y : f.height_C;
-			int stride = iYCbCr == 0 ? frame->stride_Y : frame->stride_C;
+			int row = frame->fmt.width >> (iYCbCr > 0 && frame->fmt.chroma_format_idc < 3) << (frame->fmt.bit_depth > 8);
+			int height = frame->fmt.height >> (iYCbCr > 0 && frame->fmt.chroma_format_idc < 2);
+			int stride = iYCbCr == 0 ? frame->fmt.stride_Y : frame->fmt.stride_C;
 			for (int y = 0; y < height; y++) {
 				const uint8_t *p = planes[iYCbCr] + y * stride;
 				// alignment is stable across systems since samples buffer is 16-byte aligned
@@ -1468,7 +1461,7 @@ static always_inline uint64_t get_relative_time_us() {
  * Logging functions
  */
 static const char *ret_to_str(int ret) {
-	static const char *retnames[] = {"0", "NEWFORMAT", "FULL", "NOFRAME", "WOULDBLOCK", "NOTSUP", "BADSTREAM", "BADPARAM", "NOMEM", "Unknown"};
+	static const char *retnames[] = {"0", "NOTSUP", "BADSTREAM", "FULL", "DRAINFORMAT", "NOFRAME", "WOULDBLOCK", "BADPARAM", "NOMEM", "Unknown"};
 	return retnames[minu(ret, 9)];
 }
 static noinline int print_header(Edge264Decoder *dec, int ret) {
@@ -1590,7 +1583,7 @@ static noinline void parse_slice_data_cavlc(Edge264Context *ctx);
 static noinline void parse_slice_data_cabac(Edge264Context *ctx);
 
 // edge264_api.c
-void *edge264_internal_alloc(void *alloc_ctx, size_t size, size_t align, void **alloc_ref);
+void *edge264_internal_alloc(void *alloc_ctx, size_t size, size_t align, const Edge264Format *format, void **alloc_ref);
 void edge264_internal_free(void *alloc_ctx, void *ptr, void *alloc_ref);
 
 // edge264_headers.c

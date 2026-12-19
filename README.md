@@ -179,19 +179,19 @@ int main(int argc, char *argv[]) {
 		if (nal < end) {
 			size_t size = edge264_find_start_code(nal, end - nal, 0);
 			res = edge264_decode_nal(dec, nal, size, NULL, NULL);
-			if (res != EDGE264_FULL)
+			if (res < EDGE264_FULL) // the NAL was consumed
 				nal = size < end - nal ? nal + size + 3 : end;
 		} else {
 			edge264_end_stream(dec); // at the end, makes all remaining frames ready for output
 			res = -1;
 		}
 		while (!edge264_get_frame(dec, &frm)) {
-			for (int y = 0; y < frm.height_Y; y++)
-				write(1, frm.samples[0] + y * frm.stride_Y, frm.width_Y);
-			for (int y = 0; y < frm.height_C; y++)
-				write(1, frm.samples[1] + y * frm.stride_C, frm.width_C);
-			for (int y = 0; y < frm.height_C; y++)
-				write(1, frm.samples[2] + y * frm.stride_C, frm.width_C);
+			for (int y = 0; y < frm.fmt.height; y++)
+				write(1, frm.samples[0] + y * frm.fmt.stride_Y, frm.fmt.width);
+			for (int y = 0; y < frm.fmt.height / 2; y++)
+				write(1, frm.samples[1] + y * frm.fmt.stride_C, frm.fmt.width / 2);
+			for (int y = 0; y < frm.fmt.height / 2; y++)
+				write(1, frm.samples[2] + y * frm.fmt.stride_C, frm.fmt.width / 2);
 		}
 	} while (res >= 0 && res < EDGE264_BADPARAM); // skip unsupported or invalid NALs
 	edge264_close(&dec);
@@ -236,9 +236,23 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > ```c
 > #define EDGE264_SET_NONALCOPY (1 << 0) // NALs are valid until end of sequence, don't copy them when nal_cb==NULL
 > 
+> typedef struct Edge264Format {
+> 	uint8_t chroma_format_idc; // 1 (4:2:0)
+> 	uint8_t bit_depth; // 8
+> 	uint16_t width; // luma, after cropping
+> 	uint16_t height;
+> 	uint16_t stride_Y; // in bytes
+> 	uint16_t stride_C;
+> 	uint16_t crop_offsets[4]; // {top,right,bottom,left}, useful to derive the original frame with 16x16 macroblocks
+> 	uint8_t reorder_depth; // frames held for reordering
+> 	uint8_t max_frame_buffers; // 1..64, most buffers (one per view) allocated at once if getting frames after each access unit
+> 	uint8_t is_mvc; // 1 with two views
+> 	uint8_t reserved[11]; // 0
+> } Edge264Format;
+> 
 > typedef void (*Edge264LogCb)(void *log_ctx, const char *str);
 > typedef void (*Edge264NalCb)(void *nal_ctx, void *nal_ref, int ret);
-> typedef void *(*Edge264AllocCb)(void *alloc_ctx, size_t size, size_t align, void **alloc_ref);
+> typedef void *(*Edge264AllocCb)(void *alloc_ctx, size_t size, size_t align, const Edge264Format *format, void **alloc_ref);
 > typedef void (*Edge264FreeCb)(void *alloc_ctx, void *ptr, void *alloc_ref);
 > 
 > typedef struct Edge264Settings {
@@ -260,8 +274,8 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > ```
 
 > Callbacks:
-> * `nal_cb` gives back each NAL consumed (i.e. unless `edge264_decode_nal` returns `EDGE264_FULL`, `EDGE264_BADPARAM` or `EDGE264_NOMEM`), with the result of its decoding in `ret`. With worker threads it may be called from any of them and out of order.
-> * `alloc_cb` returns a buffer of `size` bytes aligned on `align` bytes (no initialization needed), or NULL on failure. The value it stores in `*alloc_ref` (NULL by default) is given back in `Edge264Frame` and to `free_cb`.
+> * `nal_cb` gives back each NAL consumed (i.e. when `edge264_decode_nal` returns less than `EDGE264_FULL`), with the result of its decoding in `ret`. With worker threads it may be called from any of them and out of order.
+> * `alloc_cb` returns a buffer of `size` bytes aligned on `align` bytes (no initialization needed), or NULL on failure. `format` describes the frame it is for, and is only valid during the call. The value it stores in `*alloc_ref` (NULL by default) is given back in `Edge264Frame` and to `free_cb`.
 > * `free_cb` is called once for each buffer, by the first `edge264_decode_nal` or `edge264_get_frame` after it is no longer used by the decoder nor lent, or by `edge264_close`. To keep a frame longer without copying it, hold its buffer with a reference count of your own.
 
 <code>int <b>edge264_decode_nal</b>(dec, buf, size, nal_ref, frame_ref)</code>
@@ -275,15 +289,16 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 
 > Return codes:
 > * `0` - success
-> * `EDGE264_FULL` - the decoder holds too many frames: get a frame with `edge264_get_frame`, then resend the same NAL
 > * `EDGE264_NOTSUP` - the NAL uses a feature that edge264 does not support, or an effective level above `max_level`, it was ignored
 > * `EDGE264_BADSTREAM` - the NAL is invalid, it was ignored and its frames are concealed
+> * `EDGE264_FULL` - the decoder holds too many frames: get a frame with `edge264_get_frame`, then resend the same NAL
+> * `EDGE264_DRAINFORMAT` - a frame format change requires draining all frames with `edge264_get_frame` (or skip them with `edge264_discard_frames`), then resend the same NAL
 > * `EDGE264_BADPARAM` - `dec == NULL`, `buf == NULL` or `size == 0`
 > * `EDGE264_NOMEM` - `malloc` (or `alloc_cb`) failed, the call had no effect and may be retried
 
 <code>int <b>edge264_get_frame</b>(dec, out)</code>
 
-> Fetch the next frame ready for output. A frame with a lower `display_poc` than one output before (a stream deeper than its declared reordering depth) is output late with `EDGE264_FRM_OUTOFORDER`.
+> Fetch the next frame ready for output. A frame with a lower `display_order` than one output before (a stream deeper than its declared reordering depth) is output late with `EDGE264_FRM_OUTOFORDER`.
 > * `Edge264Decoder * dec` - initialized decoding context
 > * `Edge264Frame *out` - a structure that will be filled with data for the frame returned. Its planes are lent until the next call on this decoder, and must not be modified since they may be used as reference for other frames.
 
@@ -293,29 +308,25 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > * `EDGE264_BADPARAM` - `dec == NULL` or `out == NULL`
 
 > ```c
-> #define EDGE264_FRM_OUTOFORDER (1 << 2)
+> #define EDGE264_FRM_CONCEALED (1 << 0) // some macroblocks were concealed, or a view was missing
+> #define EDGE264_FRM_OUTOFORDER (1 << 2) // output after a frame with a higher display_order
+> #define EDGE264_FRM_HASISLICE (1 << 3)
+> #define EDGE264_FRM_HASPSLICE (1 << 4)
+> #define EDGE264_FRM_HASBSLICE (1 << 5)
+> #define EDGE264_FRM_INTERLACED (1 << 6) // top and bottom fields have different POCs
+> #define EDGE264_FRM_TOPFIELDFIRST (1 << 7) // with INTERLACED, the top field comes first
 > 
 > typedef struct Edge264Frame {
+> 	int64_t display_order; // always increasing except when flagged OUTOFORDER, lower half is PicOrderCnt
 > 	const uint8_t *samples[3]; // Y/Cb/Cr planes
 > 	const uint8_t *samples_mvc[3]; // second view
-> 	const uint8_t *mb_errors; // probabilities (0..100) for each macroblock to be erroneous, NULL if there are no errors, values are spaced by stride_mb in memory
-> 	int8_t bit_depth_Y; // 8..14, samples are stored on 16 bits when above 8
-> 	int8_t bit_depth_C;
-> 	int16_t width_Y;
-> 	int16_t width_C;
-> 	int16_t height_Y;
-> 	int16_t height_C;
-> 	int16_t stride_Y;
-> 	int16_t stride_C;
-> 	int16_t stride_mb;
-> 	uint32_t FrameId;
-> 	uint32_t FrameId_mvc; // second view
-> 	int16_t frame_crop_offsets[4]; // {top,right,bottom,left}, useful to derive the original frame with 16x16 macroblocks
+> 	void *frame_ref; // from the frame's first accepted slice
 > 	void *alloc_ref; // set by alloc_cb for samples
 > 	void *alloc_ref_mvc; // second view
-> 	int64_t display_poc; // display order, increasing (even across new sequences) except on OUTOFORDER frames, lower half is PicOrderCnt
+> 	uint32_t decode_order; // always increasing in decoding order
 > 	uint32_t frame_flags; // EDGE264_FRM_* bits
-> 	void *frame_ref; // from the frame's first accepted slice
+> 	Edge264Format fmt;
+> 	uint8_t reserved[32]; // 0
 > } Edge264Frame;
 > ```
 

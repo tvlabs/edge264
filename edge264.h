@@ -47,24 +47,45 @@ extern "C" {
 #define EDGE264_VERSION_MINOR 0
 #define EDGE264_VERSION_PATCH 0
 
-#define EDGE264_NEWFORMAT 1
-#define EDGE264_FULL 2
-#define EDGE264_NOFRAME 3
-#define EDGE264_WOULDBLOCK 4
-#define EDGE264_NOTSUP 5
-#define EDGE264_BADSTREAM 6
+// ordered so codes that consume a NAL are below EDGE264_FULL
+#define EDGE264_NOTSUP 1
+#define EDGE264_BADSTREAM 2
+#define EDGE264_FULL 3
+#define EDGE264_DRAINFORMAT 4
+#define EDGE264_NOFRAME 5
+#define EDGE264_WOULDBLOCK 6
 #define EDGE264_BADPARAM 7
 #define EDGE264_NOMEM 8
 
 #define EDGE264_SET_NONALCOPY (1 << 0) // NALs are valid until end of sequence, don't copy them when nal_cb==NULL
 
-#define EDGE264_FRM_OUTOFORDER (1 << 2)
+#define EDGE264_FRM_CONCEALED (1 << 0) // some macroblocks were concealed, or a view was missing
+#define EDGE264_FRM_OUTOFORDER (1 << 2) // output after a frame with a higher display_order
+#define EDGE264_FRM_HASISLICE (1 << 3)
+#define EDGE264_FRM_HASPSLICE (1 << 4)
+#define EDGE264_FRM_HASBSLICE (1 << 5)
+#define EDGE264_FRM_INTERLACED (1 << 6) // top and bottom fields have different POCs
+#define EDGE264_FRM_TOPFIELDFIRST (1 << 7) // with INTERLACED, the top field comes first
 
 typedef struct Edge264Decoder Edge264Decoder;
 
+typedef struct Edge264Format {
+	uint8_t chroma_format_idc; // 1 (4:2:0)
+	uint8_t bit_depth; // 8
+	uint16_t width; // luma, after cropping
+	uint16_t height;
+	uint16_t stride_Y; // in bytes
+	uint16_t stride_C;
+	uint16_t crop_offsets[4]; // {top,right,bottom,left}, useful to derive the original frame with 16x16 macroblocks
+	uint8_t reorder_depth; // frames held for reordering
+	uint8_t max_frame_buffers; // 1..64, most buffers (one per view) allocated at once if getting frames after each access unit
+	uint8_t is_mvc; // 1 with two views
+	uint8_t reserved[11]; // 0
+} Edge264Format;
+
 typedef void (*Edge264LogCb)(void *log_ctx, const char *str);
 typedef void (*Edge264NalCb)(void *nal_ctx, void *nal_ref, int ret);
-typedef void *(*Edge264AllocCb)(void *alloc_ctx, size_t size, size_t align, void **alloc_ref);
+typedef void *(*Edge264AllocCb)(void *alloc_ctx, size_t size, size_t align, const Edge264Format *format, void **alloc_ref);
 typedef void (*Edge264FreeCb)(void *alloc_ctx, void *ptr, void *alloc_ref);
 
 typedef struct Edge264Settings {
@@ -85,26 +106,16 @@ typedef struct Edge264Settings {
 } Edge264Settings;
 
 typedef struct Edge264Frame {
+	int64_t display_order; // always increasing except when flagged OUTOFORDER, lower half is PicOrderCnt
 	const uint8_t *samples[3]; // Y/Cb/Cr planes
 	const uint8_t *samples_mvc[3]; // second view
-	const uint8_t *mb_errors; // probabilities (0..100) for each macroblock to be erroneous, NULL if there are no errors, values are spaced by stride_mb in memory
-	int8_t bit_depth_Y; // 8..14, samples are stored on 16 bits when above 8
-	int8_t bit_depth_C;
-	int16_t width_Y;
-	int16_t width_C;
-	int16_t height_Y;
-	int16_t height_C;
-	int16_t stride_Y;
-	int16_t stride_C;
-	int16_t stride_mb;
-	uint32_t FrameId;
-	uint32_t FrameId_mvc; // second view
-	int16_t frame_crop_offsets[4]; // {top,right,bottom,left}, useful to derive the original frame with 16x16 macroblocks
+	void *frame_ref; // from the frame's first accepted slice
 	void *alloc_ref; // set by alloc_cb for samples
 	void *alloc_ref_mvc; // second view
-	int64_t display_poc; // always increasing except when flagged OUTOFORDER, lower half is PicOrderCnt
+	uint32_t decode_order; // always increasing in decoding order
 	uint32_t frame_flags; // EDGE264_FRM_* bits
-	void *frame_ref; // from the frame's first accepted slice
+	Edge264Format fmt;
+	uint8_t reserved[32]; // 0
 } Edge264Frame;
 
 EDGE264_API unsigned edge264_version(void);

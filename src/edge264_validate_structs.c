@@ -77,15 +77,15 @@ static void ASNAME(Edge264Macroblock)(const Edge264Macroblock *m) {
 
 
 static void ASNAME(Edge264SeqParameterSet)(const Edge264SeqParameterSet *sps) {
-	ASCHECK(sps->chroma_format_idc <= 3);
-	ASCHECK(sps->ChromaArrayType == sps->chroma_format_idc || (sps->chroma_format_idc == 3 && sps->ChromaArrayType == 0));
-	ASCHECK(sps->BitDepth_Y >= 8 && sps->BitDepth_Y <= 14);
+	ASCHECK(sps->fmt.chroma_format_idc <= 3);
+	ASCHECK(sps->ChromaArrayType == sps->fmt.chroma_format_idc || (sps->fmt.chroma_format_idc == 3 && sps->ChromaArrayType == 0));
+	ASCHECK(sps->fmt.bit_depth >= 8 && sps->fmt.bit_depth <= 14);
 	ASCHECK(sps->BitDepth_C >= 8 && sps->BitDepth_C <= 14);
 	ASCHECK(sps->pic_width_in_mbs >= 1 && sps->pic_width_in_mbs <= 1023);
 	ASCHECK(sps->pic_height_in_mbs >= 1 && sps->pic_height_in_mbs <= 1055);
 	ASCHECK(sps->pic_width_in_mbs * sps->pic_height_in_mbs <= 139264); // level 6.2
-	ASCHECK(sps->frame_crop_offsets[0] + sps->frame_crop_offsets[2] < sps->pic_height_in_mbs * 16);
-	ASCHECK(sps->frame_crop_offsets[1] + sps->frame_crop_offsets[3] < sps->pic_width_in_mbs * 16);
+	ASCHECK(sps->fmt.crop_offsets[0] + sps->fmt.crop_offsets[2] < sps->pic_height_in_mbs * 16);
+	ASCHECK(sps->fmt.crop_offsets[1] + sps->fmt.crop_offsets[3] < sps->pic_width_in_mbs * 16);
 	ASCHECK((sps->qpprime_y_zero_transform_bypass_flag & ~1) == 0);
 	ASCHECK(sps->log2_max_frame_num >= 4 && sps->log2_max_frame_num <= 16);
 	ASCHECK(sps->pic_order_cnt_type <= 2);

@@ -185,7 +185,7 @@ int main(int argc, char *argv[]) {
 			edge264_end_stream(dec); // at the end, makes all remaining frames ready for output
 			res = -1;
 		}
-		while (!edge264_get_frame(dec, &frm, 0)) {
+		while (!edge264_get_frame(dec, &frm)) {
 			for (int y = 0; y < frm.height_Y; y++)
 				write(1, frm.samples[0] + y * frm.stride_Y, frm.width_Y);
 			for (int y = 0; y < frm.height_C; y++)
@@ -230,7 +230,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > Return codes:
 > * `0` - success
 > * `EDGE264_NOTSUP` - `log_verbosity >= 2` while the library was built without the `logs` variant
-> * `EDGE264_BADPARAM` - `pdec == NULL`, or an out-of-range field
+> * `EDGE264_BADPARAM` - `pdec == NULL`, an out-of-range field, or one of `alloc_cb` or `free_cb` being set without the other
 > * `EDGE264_NOMEM` - the allocation of the context or the creation of worker threads failed
 
 > ```c
@@ -238,8 +238,8 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > 
 > typedef void (*Edge264LogCb)(void *log_ctx, const char *str);
 > typedef void (*Edge264NalCb)(void *nal_ctx, const uint8_t *buf, int ret);
-> typedef void (*Edge264AllocCb)(void **samples, unsigned samples_size, void **mbs, unsigned mbs_size, int errno_on_fail, void *alloc_ctx);
-> typedef void (*Edge264FreeCb)(void *samples, void *mbs, void *alloc_ctx);
+> typedef void *(*Edge264AllocCb)(void *alloc_ctx, size_t size, size_t align, void **alloc_ref);
+> typedef void (*Edge264FreeCb)(void *alloc_ctx, void *ptr, void *alloc_ref);
 > 
 > typedef struct Edge264Settings {
 > 	Edge264LogCb log_cb; // receives one YAML block per NAL/SEI/macroblock
@@ -247,17 +247,21 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > 	void *log_ctx;
 > 	Edge264NalCb nal_cb; // not used yet
 > 	void *nal_ctx;
-> 	Edge264AllocCb alloc_cb; // called on main thread to request new frame buffer
-> 	Edge264FreeCb free_cb; // called on main thread to give back frame buffer
+> 	Edge264AllocCb alloc_cb; // called on main thread to request a samples buffer for each frame (NULL: internal)
+> 	Edge264FreeCb free_cb; // called on main thread to give back a samples buffer
 > 	void *alloc_ctx;
 > 	uint32_t flags; // EDGE264_SET_* flags
 > 	uint8_t n_threads; // 0: auto, 1: decode on calling thread, 2..16: decode on worker threads
-> 	uint8_t max_level; // hard limit on memory (e.g. 480p=31, 720p=32, 1080p=42, 4K=52)
+> 	uint8_t max_level; // hard limit on memory (e.g. 31=480p, 32=720p, 42=1080p, 52=4K, 0=no limit)
 > 	uint8_t min_reorder_depth; // 0..16, frames held for reordering at least
 > 	uint8_t log_verbosity; // 0: none, 1: 1 line per NAL, 2: + SEI, 3: + full NAL, 4: + macroblocks
 > 	uint8_t reserved[32]; // 0
 > } Edge264Settings;
 > ```
+
+> Memory callbacks:
+> * `alloc_cb` returns a buffer of `size` bytes aligned on `align` bytes (no initialization needed), or NULL on failure. The value it stores in `*alloc_ref` (NULL by default) is given back in `Edge264Frame` and to `free_cb`.
+> * `free_cb` is called once for each buffer, by the first `edge264_decode_NAL` or `edge264_get_frame` after it is no longer used by the decoder nor lent, or by `edge264_close`. To keep a frame longer without copying it, hold its buffer with a reference count of your own.
 
 <code>int <b>edge264_decode_NAL</b>(dec, buf, end, unref_cb, unref_arg)</code>
 
@@ -271,17 +275,16 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > Return codes:
 > * `0` - success
 > * `EDGE264_FULL` - the decoder holds too many frames: get a frame with `edge264_get_frame`, then resend the same NAL
-> * `EDGE264_NOTSUP` - the NAL uses a feature or range limit that edge264 does not support, it was ignored
+> * `EDGE264_NOTSUP` - the NAL uses a feature that edge264 does not support, or an effective level above `max_level`, it was ignored
 > * `EDGE264_BADSTREAM` - the NAL is invalid, it was ignored and its frames are concealed
 > * `EDGE264_BADPARAM` - `dec == NULL`, `buf == NULL` or `buf >= end`
 > * `EDGE264_NOMEM` - `malloc` (or `alloc_cb`) failed, the call had no effect and may be retried
 
-<code>int <b>edge264_get_frame</b>(dec, out, borrow)</code>
+<code>int <b>edge264_get_frame</b>(dec, out)</code>
 
 > Fetch the next frame ready for output. A frame with a lower `display_poc` than one output before (a stream deeper than its declared reordering depth) is output late with `EDGE264_FRM_OUTOFORDER`.
 > * `Edge264Decoder * dec` - initialized decoding context
-> * `Edge264Frame *out` - a structure that will be filled with data for the frame returned
-> * `int borrow` - if 0 the frame may be accessed until the next call to `edge264_decode_NAL`, otherwise the frame should be explicitly returned with `edge264_return_frame`. Note that access is not exclusive, it may be used concurrently as reference for other frames.
+> * `Edge264Frame *out` - a structure that will be filled with data for the frame returned. Its planes are lent until the next call on this decoder, and must not be modified since they may be used as reference for other frames.
 
 > Return codes:
 > * `0` - success (one frame is returned)
@@ -307,17 +310,12 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > 	uint32_t FrameId;
 > 	uint32_t FrameId_mvc; // second view
 > 	int16_t frame_crop_offsets[4]; // {top,right,bottom,left}, useful to derive the original frame with 16x16 macroblocks
-> 	uintptr_t return_arg;
+> 	void *alloc_ref; // set by alloc_cb for samples
+> 	void *alloc_ref_mvc; // second view
 > 	int64_t display_poc; // display order, increasing (even across new sequences) except on OUTOFORDER frames, lower half is PicOrderCnt
 > 	uint32_t frame_flags; // EDGE264_FRM_* bits
 > } Edge264Frame;
 > ```
-
-<code>void <b>edge264_return_frame</b>(dec, return_arg)</code>
-
-> Give back ownership of the frame if it was borrowed from a previous call to `edge264_get_frame`.
-> * `Edge264Decoder * dec` - initialized decoding context
-> * `uintptr_t return_arg` - the value stored inside the frame to return
 
 <code>void <b>edge264_discard_frames</b>(dec)</code>
 

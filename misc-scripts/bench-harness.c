@@ -77,7 +77,7 @@ int main(int argc, char *argv[]) {
 			edge264_end_stream(dec);
 			res = -1; // marks a complete decoding
 		}
-		while (!edge264_get_frame(dec, &out, 0)) {
+		while (!edge264_get_frame(dec, &out)) {
 			cpu += now_ns(CLOCK_THREAD_CPUTIME_ID) - t0;
 			frames++;
 			if (do_crc)

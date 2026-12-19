@@ -364,7 +364,7 @@ static int decode_file(const char *name0)
 				res = COMPLETE;
 			}
 			// FIXME turn this into a no-loop after 1.0 API
-			while (!edge264_get_frame(d, &out, 0)) {
+			while (!edge264_get_frame(d, &out)) {
 				if (conf[0] != NULL && check_frame()) {
 					res = EDGE264_BADSTREAM;
 					break;

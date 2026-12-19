@@ -427,13 +427,15 @@ typedef struct {
  * The frame buffer stores empty and used frames with a Structure Of Arrays
  * pattern, while using as few arrays as possible to prevent impossible storage
  * patterns (e.g. a ref being both short and long term).
- * It keeps a pool of allocated frames for reuse. When decoding a new frame:
+ * Samples come from alloc_cb for each new frame, or from an internal pool with
+ * one buffer per slot kept for reuse. When decoding a new frame:
  * _ A frame slot is chosen then immediately inserted in the DPB (a subset of
  *   the frame buffer).
  * _ When selected by the "bumping" process for output, it is marked in
  *   output_frames (it may still be in the DPB, though not waiting for output).
- * _ edge264_get_frame yields the bumped frame with lowest POC. Once returned
- *   to edge264 the frame slot is kept to be reused for another frame.
+ * _ edge264_get_frame yields the bumped frame with lowest POC, and lends it
+ *   until the next decode_NAL or get_frame, which gives back unused samples if
+ *   they come from the application.
  * 
  * Ref flags are stored in prev_short_term_frames and prev_long_term_frames bitfields:
  * _ short-term refs have values (1, 0)
@@ -443,7 +445,7 @@ typedef struct {
  * _ frames held for reordering in the DPB have values (1, 0)
  * _ frames that have been bumped from the DPB for output and are stored for
  *   future retrieval by get_frame have values (1, 1)
- * _ frames yielded by get_frame and waiting to be returned have values (0, 1)
+ * _ values (0, 1) are unused at the moment
  * Memory management control operations are captured by next_short_term_frames
  * and next_long_term_frames which store the future state of references of each
  * view that will replace the previous one when the current frame is complete.
@@ -457,8 +459,8 @@ typedef struct {
  * decoding state. It may be bumped even before starting to decode. However it
  * must be complete to be yielded by get_frame.
  * A frame slot is free for reuse when it is not a reference [anymore], it has
- * been yielded and reclaimed after edge264_get_frame, and it is not being used
- * as a reference in the asynchronous decoding of another frame.
+ * been yielded by edge264_get_frame, and it is not being used as a reference in
+ * the asynchronous decoding of another frame.
  */
 typedef int (*Parser)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
 typedef struct Edge264Decoder {
@@ -478,7 +480,8 @@ typedef struct Edge264Decoder {
 	Edge264PicParameterSet *PPS; // [pic_parameter_set_id], grown in powers of 2
 	void *(*worker_loop)(void *);
 	uint8_t *samples_buffers[64];
-	Edge264Macroblock *mb_buffers[64];
+	void *alloc_refs[64]; // values set by alloc_cb for each of samples_buffers
+	Edge264Macroblock *mb_buffers[64]; // each preceded by an unavailable macroblock
 	uint64_t frame_flip_bits; // bitfield storing target values of bit 0 in mb->recovery_bits for each frame
 	pthread_t threads[16];
 	pthread_mutex_t lock;
@@ -501,7 +504,7 @@ typedef struct Edge264Decoder {
 	uint16_t log_pos; // next writing position in log_buf
 	char log_buf[9417];
 	uint64_t to_get_frames; // bitfield for frames that have not been returned by get_frame yet
-	uint64_t output_frames; // bitfield for frames that have been bumped for output and not returned yet
+	uint64_t output_frames; // bitfield for frames that have been bumped for output and not returned by get_frame yet
 	uint64_t erroneous_frames; // bitfield for frames with concealed macroblocks or inferred from a frame_num gap
 	int64_t last_output_poc; // highest POC returned by get_frame, frames below it are output with EDGE264_FRM_OUTOFORDER
 	uint32_t FrameIds[64]; // unique identifiers for each frame, incremented in decoding order
@@ -617,7 +620,7 @@ static inline uint32_t crc32c(uint32_t crc, const uint32_t *buf, size_t n) {
 }
 
 static inline uint32_t hash_frame(uint32_t crc, const Edge264Frame *frame) {
-	_Static_assert(offsetof(Edge264Frame, return_arg) - offsetof(Edge264Frame, bit_depth_Y) == 32, "fields must fill 8 words");
+	_Static_assert(offsetof(Edge264Frame, frame_crop_offsets) + 8 - offsetof(Edge264Frame, bit_depth_Y) == 32, "fields must fill 8 words");
 	Edge264Frame f;
 	memcpy(&f, frame, sizeof(f));
 	memset(&f.stride_Y, 0, offsetof(Edge264Frame, FrameId) - offsetof(Edge264Frame, stride_Y));
@@ -1580,6 +1583,10 @@ static void transform_dc2x2(Edge264Context *ctx);
 // edge264_slice.c
 static noinline void parse_slice_data_cavlc(Edge264Context *ctx);
 static noinline void parse_slice_data_cabac(Edge264Context *ctx);
+
+// edge264_api.c
+void *edge264_internal_alloc(void *alloc_ctx, size_t size, size_t align, void **alloc_ref);
+void edge264_internal_free(void *alloc_ctx, void *ptr, void *alloc_ref);
 
 // edge264_headers.c
 static void end_sequence(Edge264Decoder *dec);

@@ -28,6 +28,7 @@
 #ifndef edge264_H
 #define edge264_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -64,8 +65,8 @@ typedef struct Edge264Decoder Edge264Decoder;
 typedef void (*Edge264LogCb)(void *log_ctx, const char *str);
 typedef void (*Edge264NalCb)(void *nal_ctx, const uint8_t *buf, int ret);
 typedef void (*Edge264UnrefCb)(int ret, void *unref_arg);
-typedef void (*Edge264AllocCb)(void **samples, unsigned samples_size, void **mbs, unsigned mbs_size, int errno_on_fail, void *alloc_ctx);
-typedef void (*Edge264FreeCb)(void *samples, void *mbs, void *alloc_ctx);
+typedef void *(*Edge264AllocCb)(void *alloc_ctx, size_t size, size_t align, void **alloc_ref);
+typedef void (*Edge264FreeCb)(void *alloc_ctx, void *ptr, void *alloc_ref);
 
 typedef struct Edge264Settings {
 	Edge264LogCb log_cb; // receives one YAML block per NAL/SEI/macroblock
@@ -73,12 +74,12 @@ typedef struct Edge264Settings {
 	void *log_ctx;
 	Edge264NalCb nal_cb; // not used yet
 	void *nal_ctx;
-	Edge264AllocCb alloc_cb; // called on main thread to request new frame buffer
-	Edge264FreeCb free_cb; // called on main thread to give back frame buffer
+	Edge264AllocCb alloc_cb; // called on main thread to request a samples buffer for each frame (NULL: internal)
+	Edge264FreeCb free_cb; // called on main thread to give back a samples buffer
 	void *alloc_ctx;
 	uint32_t flags; // EDGE264_SET_* flags
 	uint8_t n_threads; // 0: auto, 1: decode on calling thread, 2..16: decode on worker threads
-	uint8_t max_level; // hard limit on memory (e.g. 480p=31, 720p=32, 1080p=42, 4K=52)
+	uint8_t max_level; // hard limit on memory (e.g. 31=480p, 32=720p, 42=1080p, 52=4K, 0=no limit)
 	uint8_t min_reorder_depth; // 0..16, lower bound on frames held for reordering
 	uint8_t log_verbosity; // 0: none, 1: NAL results, 2: + SEI, 3: + NAL headers, 4: + macroblocks
 	uint8_t reserved[32]; // 0
@@ -100,7 +101,8 @@ typedef struct Edge264Frame {
 	uint32_t FrameId;
 	uint32_t FrameId_mvc; // second view
 	int16_t frame_crop_offsets[4]; // {top,right,bottom,left}, useful to derive the original frame with 16x16 macroblocks
-	uintptr_t return_arg;
+	void *alloc_ref; // set by alloc_cb for samples
+	void *alloc_ref_mvc; // second view
 	int64_t display_poc; // always increasing except when flagged OUTOFORDER, lower half is PicOrderCnt
 	uint32_t frame_flags; // EDGE264_FRM_* bits
 } Edge264Frame;
@@ -114,8 +116,7 @@ EDGE264_API void edge264_end_sequence(Edge264Decoder *dec);
 EDGE264_API void edge264_end_stream(Edge264Decoder *dec);
 EDGE264_API void edge264_discard_frames(Edge264Decoder *dec);
 EDGE264_API int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *end, Edge264UnrefCb unref_cb, void *unref_arg);
-EDGE264_API int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out, int borrow);
-EDGE264_API void edge264_return_frame(Edge264Decoder *dec, uintptr_t return_arg);
+EDGE264_API int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out);
 
 #ifdef __cplusplus
 }

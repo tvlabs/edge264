@@ -125,7 +125,7 @@ static void parse_NALs(Edge264Decoder *d, const char *name, const uint8_t *nal, 
 		ASSERT(res == expect[i],
 			"%s: NAL at index %d returned %s where %s was expected\n",
 			name, i, ret_to_str(res), ret_to_str(expect[i]));
-		while (!edge264_get_frame(d, &out, 0));
+		while (!edge264_get_frame(d, &out));
 	}
 	edge264_discard_frames(d);
 }
@@ -502,7 +502,7 @@ static void test(const char *name, Edge264LogCb log_cb, int lazy, uint32_t targe
 			continue;
 		int got;
 		do {
-			got = edge264_get_frame(d, &out, 0);
+			got = edge264_get_frame(d, &out);
 			crc = crc32c_u32(crc, got);
 			if (got == 0) {
 				crc = hash_frame(crc, &out);

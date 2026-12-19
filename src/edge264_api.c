@@ -2,12 +2,13 @@
 
 
 /* Covered by formal proof */
-const uint8_t *edge264_find_start_code(
+size_t edge264_find_start_code(
 		const uint8_t *buf,
-		const uint8_t *end,
+		size_t size,
 		int four_byte)
 {
-	if (buf >= end) return end;
+	if (size == 0) return 0;
+	const uint8_t *end = buf + size;
 	int nb_zeros = four_byte ? 3 : 2;
 	#if SIMD != NONE
 		const uint8_t *base = (const uint8_t *)((uintptr_t)buf & ~(uintptr_t)15);
@@ -64,13 +65,13 @@ const uint8_t *edge264_find_start_code(
 			const uint8_t *p = ref_p;
 		#endif
 	#endif
-	return p;
+	return p - buf;
 }
 #if defined(__CPROVER__) && !defined(VALIDATE_edge264_find_start_code)
-	static const uint8_t *stub_edge264_find_start_code(const uint8_t *buf, const uint8_t *end, int four_byte) {
-		ptrdiff_t off;
-		__CPROVER_assume(buf < end ? off >= 0 && off <= end - buf : off == end - buf);
-		return buf + off;
+	static size_t stub_edge264_find_start_code(const uint8_t *buf, size_t size, int four_byte) {
+		size_t off;
+		__CPROVER_assume(off <= size);
+		return off;
 	}
 	#define edge264_find_start_code(...) stub_edge264_find_start_code(__VA_ARGS__)
 #endif
@@ -122,11 +123,11 @@ static const char * const nal_unit_type_names[32] = {
 	[22 ... 23] = "Reserved NAL unit type",
 };
 
-static int ignore_NAL(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
+static int ignore_NAL(Edge264Decoder *dec) {
 	return print_header(dec, 0);
 }
 
-static int unsup_NAL(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
+static int unsup_NAL(Edge264Decoder *dec) {
 	dec->nal_text = nal_unit_type_names[dec->nal_unit_type];
 	return print_header(dec, EDGE264_NOTSUP);
 }
@@ -386,6 +387,11 @@ void edge264_close(Edge264Decoder **pdec) {
 			if (dec->mb_buffers[i] != NULL)
 				aligned_free(dec->mb_buffers[i] - 1);
 		}
+		for (int i = 0; i < 16; i++) {
+			if (dec->set.nal_cb != NULL && dec->pending_tasks & 1 << i) // slices that no worker started
+				dec->set.nal_cb(dec->set.nal_ctx, dec->tasks[i].gb.nal_ref, 0);
+			aligned_free(dec->tasks[i].nal_copy);
+		}
 		aligned_free(dec->PPS);
 		aligned_free(dec);
 	}
@@ -393,10 +399,10 @@ void edge264_close(Edge264Decoder **pdec) {
 
 
 
-int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *end, Edge264UnrefCb unref_cb, void *unref_arg)
+int edge264_decode_nal(Edge264Decoder *dec, const uint8_t *buf, size_t size, void *nal_ref, void *frame_ref)
 {
 	// initial checks before parsing
-	if (dec == NULL || buf == NULL || buf >= end)
+	if (dec == NULL || buf == NULL || size == 0)
 		return EDGE264_BADPARAM;
 	if (dec->set.n_threads > 1)
 		pthread_mutex_lock(&dec->lock);
@@ -412,15 +418,16 @@ int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *e
 		}
 	}
 	
-	// prefill the bitstream cache while parsing the NAL byte header
-	dec->gb.cpb_off = buf - end;
-	dec->gb.end = end;
+	// parse the NAL byte header and prefill the cache with the next byte, since refill reads 2 bytes before CPB
+	dec->nal_buf = buf;
+	dec->frame_ref = frame_ref;
+	dec->nal_ref_idc = buf[0] >> 5;
+	dec->nal_unit_type = buf[0] & 0x1f;
+	dec->gb.cpb_off = 2 - (ptrdiff_t)size;
+	dec->gb.end = buf + size;
 	dec->gb.oob = 0;
-	dec->gb.msb_cache = (size_t)1 << (SIZE_BIT - 1);
-	refill(&dec->gb, 0);
-	dec->nal_ref_idc = dec->gb.msb_cache >> (SIZE_BIT - 3);
-	dec->nal_unit_type = dec->gb.msb_cache >> (SIZE_BIT - 8) & 0x1f;
-	dec->gb.msb_cache = dec->gb.msb_cache << 8 | 1 << 7;
+	dec->gb.nal_ref = nal_ref;
+	dec->gb.msb_cache = (size_t)((size > 1 ? buf[1] : 0) << 1 | 1) << (SIZE_BIT - 9);
 	refill(&dec->gb, 0);
 	Parser parser = dec->parse_nal_unit[dec->nal_unit_type];
 	dec->nal_text = NULL;
@@ -432,7 +439,7 @@ int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *e
 			dec->nal_ref_idc,
 			dec->nal_unit_type, nal_unit_type_names[dec->nal_unit_type]);
 	}
-	int ret = parser(dec, unref_cb, unref_arg);
+	int ret = parser(dec);
 	// printf("nal_unit_type=%d, ret=%d\n\n", dec->nal_unit_type, ret);
 	assert(__builtin_popcountll((dec->au.next_short_term_frames | dec->au.next_long_term_frames) & dec->base_views) <= maxs(dec->sps[0].max_num_ref_frames, 1));
 	assert(__builtin_popcountll((dec->au.next_short_term_frames | dec->au.next_long_term_frames) & ~dec->base_views) <= maxs(dec->sps[1].max_num_ref_frames, 1));
@@ -440,12 +447,10 @@ int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *e
 	assert(__builtin_popcountll(dec->to_get_frames & ~dec->output_frames & ~dec->base_views) <= dec->sps[1].max_num_reorder_frames);
 	assert(__builtin_popcountll(dpb_frames(dec, 0)) <= dec->sps[0].max_dec_frame_buffering);
 	assert(__builtin_popcountll(dpb_frames(dec, 1)) <= dec->sps[1].max_dec_frame_buffering);
-	if (ret != EDGE264_FULL && dec->nal_unit_type != 14)
-		dec->inter_view_flag = 1; // inferred without prefix NAL (G.7.4.1.1)
 	
-	// on non-slice successful return we release the NAL buffer
-	if (unref_cb && ret == 0 && (0x100022 & 1 << dec->nal_unit_type) == 0) // 1, 5 or 20
-		unref_cb(ret, unref_arg);
+	// give back the NAL if it was consumed, unless a task took charge of it
+	if (dec->set.nal_cb != NULL && dec->gb.end != NULL && ret != EDGE264_FULL && ret < EDGE264_BADPARAM)
+		dec->set.nal_cb(dec->set.nal_ctx, dec->gb.nal_ref, ret);
 	if (dec->set.n_threads > 1)
 		pthread_mutex_unlock(&dec->lock);
 	return ret;
@@ -521,6 +526,7 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out) {
 			out->FrameId_mvc = dec->FrameIds[pic1];
 			out->alloc_ref_mvc = dec->alloc_refs[pic1];
 		}
+		out->frame_ref = dec->frame_refs[pic0 >= 0 ? pic0 : pic1];
 		out->display_poc = lowest_poc;
 		out->frame_flags = lowest_poc < dec->last_output_poc ? EDGE264_FRM_OUTOFORDER : 0;
 		dec->last_output_poc = lowest_poc > dec->last_output_poc ? lowest_poc : dec->last_output_poc;

@@ -504,8 +504,8 @@ void *ADD_VARIANT(edge264_worker_loop)(void *arg) {
 					ret = EDGE264_BADSTREAM; // FIXME error_flag
 			}
 		}
-		if (c.t.unref_cb)
-			c.t.unref_cb((int)ret, c.t.unref_arg);
+		if (c.d->set.nal_cb != NULL)
+			c.d->set.nal_cb(c.d->set.nal_ctx, c.t.gb.nal_ref, (int)ret);
 		
 		// deblock the rest of mbs in this slice
 		if (c.t.next_deblock_addr >= 0) {
@@ -601,6 +601,7 @@ static void insert_missing_view(Edge264Decoder *dec, int view_id) {
 	dec->frame_flip_bits = (dec->frame_flip_bits & ~(1ull << pic)) | (uint64_t)flip << pic;
 	dec->erroneous_frames |= 1ull << pic;
 	dec->to_get_frames |= 1ull << pic;
+	dec->frame_refs[pic] = dec->frame_refs[dec->au.currPic[view_id ^ 1]];
 	dec->FrameIds[pic] = ++dec->prevFrameId;
 	dec->FrameNums[pic] = dec->PrevRefFrameNum[view_id];
 	dec->remaining_mbs[pic] = 0;
@@ -794,7 +795,7 @@ static void end_sequence(Edge264Decoder *dec) {
  * In rare cases with missing views, AUDs are the only way to tell two
  * consecutive IDRs apart.
  */
-int ADD_VARIANT(edge264_parse_access_unit_delimiter)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
+int ADD_VARIANT(edge264_parse_access_unit_delimiter)(Edge264Decoder *dec) {
 	end_access_unit(dec);
 	#if VARIANT == LOGS
 		static const char * const primary_pic_type_names[8] =
@@ -808,7 +809,7 @@ int ADD_VARIANT(edge264_parse_access_unit_delimiter)(Edge264Decoder *dec, Edge26
 
 
 
-int ADD_VARIANT(edge264_parse_end_of_sequence)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
+int ADD_VARIANT(edge264_parse_end_of_sequence)(Edge264Decoder *dec) {
 	if (bytes_to_end(&dec->gb) != 0) {
 		dec->nal_text = "unexpected payload";
 		return print_header(dec, EDGE264_BADSTREAM);
@@ -1253,7 +1254,7 @@ static void initialize_task(Edge264Decoder *dec, Edge264SeqParameterSet *sps, Ed
  * into a local struct, committing it once the header is valid, then filling
  * a task for a worker to decode the slide data.
  */
-int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg)
+int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *dec)
 {
 	static const char * const slice_type_names[5] = {"P", "B", "I", "SP", "SI"};
 	static const char * const disable_deblocking_filter_idc_names[3] = {"enabled", "disabled", "sliced"};
@@ -1271,8 +1272,6 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 	while (dec->busy_tasks == 0xffff)
 		pthread_cond_wait(&dec->task_complete, &dec->lock);
 	Edge264Task *t = dec->tasks + __builtin_ctz(~dec->busy_tasks);
-	t->unref_cb = unref_cb;
-	t->unref_arg = unref_arg;
 	t->RefPicList_v[0] = t->RefPicList_v[1] = t->RefPicList_v[2] = t->RefPicList_v[3] =
 		(i8x16){-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 	
@@ -1415,7 +1414,7 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 	}
 	au.is_idr_frame |= dec->IdrPicFlag;
 	if (!au.view_id)
-		au.inter_view_ref = dec->inter_view_flag;
+		au.inter_view_ref &= dec->inter_view_flag;
 	
 	// on a frame_num gap, reserve non-existing frames
 	au.local_gap_pics = au.local_gap_unrefs = 0;
@@ -1486,6 +1485,19 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 		if ((ret = alloc_frame(dec, __builtin_ctzll(o))))
 			return print_header(dec, ret);
 	}
+	if (dec->set.n_threads > 1 && dec->set.nal_cb == NULL && (dec->set.flags & EDGE264_SET_NONALCOPY) == 0) {
+		size_t size = dec->gb.end - dec->nal_buf;
+		if (size > t->nal_capacity) {
+			aligned_free(t->nal_copy);
+			t->nal_capacity = 0;
+			t->nal_copy = aligned_alloc(16, size + 15 & -16);
+			if (t->nal_copy == NULL)
+				return print_header(dec, EDGE264_NOMEM);
+			t->nal_capacity = size + 15 & -16; // fine since 1st frame is usually heaviest
+		}
+		memcpy(t->nal_copy, dec->nal_buf, size);
+		dec->gb.end = t->nal_copy + size; // passed on to the task
+	}
 	
 	// commit the slice updates to the decoder state
 	if (dec->au.currPic[au.view_id] >= 0 ? pic != dec->au.currPic[au.view_id] : au.currPic[au.view_id ^ 1] != dec->au.currPic[au.view_id ^ 1])
@@ -1510,6 +1522,8 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 		dec->FrameNums[pic] = au.local_FrameNum;
 		dec->erroneous_frames &= ~bit;
 		dec->frame_flip_bits ^= bit;
+		int other = dec->au.currPic[au.view_id ^ 1];
+		dec->frame_refs[pic] = other >= 0 ? dec->frame_refs[other] : dec->frame_ref;
 		dec->FrameIds[pic] = ++dec->prevFrameId;
 		dec->remaining_mbs[pic] = sps->pic_width_in_mbs * sps->pic_height_in_mbs;
 		dec->next_deblock_addr[pic] = 0;
@@ -1517,6 +1531,7 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 		dec->to_get_frames |= bit;
 	}
 	memcpy(&dec->au, &au, sizeof(au));
+	dec->inter_view_flag = 1;
 	
 	// bump even on not-first-slices, since they may have different ref frames
 	bump_extra_frames(dec, au.view_id, 0);
@@ -1526,6 +1541,7 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 	if (au.view_id && dec->au.currPic[0] >= 0 && dec->next_deblock_addr[dec->au.currPic[0]] != INT_MAX && dec->set.n_threads == 1 && (refs_to_mask(t) & 1ull << dec->au.currPic[0]))
 		recover_frame(dec, dec->au.currPic[0]);
 	initialize_task(dec, sps, t, pic);
+	dec->gb.end = NULL; // task takes charge of calling nal_cb
 	int task_id = t - dec->tasks;
 	dec->busy_tasks |= 1 << task_id;
 	dec->pending_tasks |= 1 << task_id;
@@ -1546,7 +1562,7 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 
 
 
-int ADD_VARIANT(edge264_parse_nal_unit_header_extension)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg) {
+int ADD_VARIANT(edge264_parse_nal_unit_header_extension)(Edge264Decoder *dec) {
 	unsigned u = get_uv(&dec->gb, 24);
 	log_dec(dec, "  svc_extension_flag: %u%s\n", u >> 23, unsup_if(u >> 23));
 	int ret = 0;
@@ -1554,7 +1570,6 @@ int ADD_VARIANT(edge264_parse_nal_unit_header_extension)(Edge264Decoder *dec, Ed
 		ret = EDGE264_NOTSUP, dec->nal_text = "SVC";
 	} else {
 		dec->IdrPicFlag = u >> 22 & 1 ^ 1;
-		dec->inter_view_flag = u >> 1 & 1;
 		log_dec(dec, "  non_idr_flag: %u\n"
 			"  priority_id: %d\n"
 			"  view_id: %d\n"
@@ -1568,7 +1583,8 @@ int ADD_VARIANT(edge264_parse_nal_unit_header_extension)(Edge264Decoder *dec, Ed
 			u >> 2 & 1,
 			u >> 1 & 1);
 		if (dec->nal_unit_type == 20)
-			return ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(dec, unref_cb, unref_arg);
+			return ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(dec);
+		dec->inter_view_flag = u >> 1 & 1;
 	}
 	return print_header(dec, ret);
 }
@@ -1660,7 +1676,7 @@ static void parse_scaling_lists(Edge264Decoder *dec, u8x16 *w4x4, u8x16 *w8x8, i
  * Parses the PPS into a zeroed struct, then saves it in dec->PPS if fully
  * valid, growing to the next power of 2 above pic_parameter_set_id if needed.
  */
-int ADD_VARIANT(edge264_parse_pic_parameter_set)(Edge264Decoder *dec,  Edge264UnrefCb unref_cb, void *unref_arg)
+int ADD_VARIANT(edge264_parse_pic_parameter_set)(Edge264Decoder *dec)
 {
 	static const char * const weighted_pred_names[3] = {"average", "explicit", "implicit"};
 	
@@ -2098,7 +2114,7 @@ static void set_frame_format(Edge264Decoder *dec, const Edge264SeqParameterSet *
  * Parses the SPS into a edge264_parameter_set structure, then saves it if a
  * rbsp_trailing_bits pattern follows.
  */
-int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg)
+int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 {
 	static const char * const profile_idc_names[256] = {
 		[0 ... 255] = "Unknown",

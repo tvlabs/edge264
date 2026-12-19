@@ -177,10 +177,10 @@ int main(int argc, char *argv[]) {
 	int res;
 	do {
 		if (nal < end) {
-			const uint8_t *start_code = edge264_find_start_code(nal, end, 0);
-			res = edge264_decode_NAL(dec, nal, start_code, NULL, NULL);
+			size_t size = edge264_find_start_code(nal, end - nal, 0);
+			res = edge264_decode_nal(dec, nal, size, NULL, NULL);
 			if (res != EDGE264_FULL)
-				nal = start_code < end ? start_code + 3 : end;
+				nal = size < end - nal ? nal + size + 3 : end;
 		} else {
 			edge264_end_stream(dec); // at the end, makes all remaining frames ready for output
 			res = -1;
@@ -214,11 +214,11 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 
 > Return a static string fully describing the build (version, commit, compiler, target triple, target cpu, SIMD backend, VARIANTS, CFLAGS).
 
-<code>const uint8_t * <b>edge264_find_start_code</b>(buf, end, four_byte)</code>
+<code>size_t <b>edge264_find_start_code</b>(buf, size, four_byte)</code>
 
-> Return a pointer to the next three or four byte (0)001 start code prefix, or `end` if not found.
+> Return the offset of the next three or four byte (0)001 start code prefix, or `size` if not found.
 > * `const uint8_t * buf` - first byte of buffer to search into
-> * `const uint8_t * end` - first invalid byte past the buffer that stops the search
+> * `size_t size` - number of bytes in the buffer
 > * `int four_byte` - if 0 seek a 001 prefix, otherwise seek a 0001
 
 <code>int <b>edge264_open</b>(pdec, s)</code>
@@ -234,10 +234,10 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > * `EDGE264_NOMEM` - the allocation of the context or the creation of worker threads failed
 
 > ```c
-> #define EDGE264_SET_NONALCOPY (1 << 0)
+> #define EDGE264_SET_NONALCOPY (1 << 0) // NALs are valid until end of sequence, don't copy them when nal_cb==NULL
 > 
 > typedef void (*Edge264LogCb)(void *log_ctx, const char *str);
-> typedef void (*Edge264NalCb)(void *nal_ctx, const uint8_t *buf, int ret);
+> typedef void (*Edge264NalCb)(void *nal_ctx, void *nal_ref, int ret);
 > typedef void *(*Edge264AllocCb)(void *alloc_ctx, size_t size, size_t align, void **alloc_ref);
 > typedef void (*Edge264FreeCb)(void *alloc_ctx, void *ptr, void *alloc_ref);
 > 
@@ -245,7 +245,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > 	Edge264LogCb log_cb; // receives one YAML block per NAL/SEI/macroblock
 > 	                     // called from main thread except for slice timings and macroblocks in multithreading
 > 	void *log_ctx;
-> 	Edge264NalCb nal_cb; // not used yet
+> 	Edge264NalCb nal_cb; // gives back each NAL consumed, maybe from a worker thread (NULL: NALs are copied for workers)
 > 	void *nal_ctx;
 > 	Edge264AllocCb alloc_cb; // called on main thread to request a samples buffer for each frame (NULL: internal)
 > 	Edge264FreeCb free_cb; // called on main thread to give back a samples buffer
@@ -259,25 +259,26 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > } Edge264Settings;
 > ```
 
-> Memory callbacks:
+> Callbacks:
+> * `nal_cb` gives back each NAL consumed (i.e. unless `edge264_decode_nal` returns `EDGE264_FULL`, `EDGE264_BADPARAM` or `EDGE264_NOMEM`), with the result of its decoding in `ret`. With worker threads it may be called from any of them and out of order.
 > * `alloc_cb` returns a buffer of `size` bytes aligned on `align` bytes (no initialization needed), or NULL on failure. The value it stores in `*alloc_ref` (NULL by default) is given back in `Edge264Frame` and to `free_cb`.
-> * `free_cb` is called once for each buffer, by the first `edge264_decode_NAL` or `edge264_get_frame` after it is no longer used by the decoder nor lent, or by `edge264_close`. To keep a frame longer without copying it, hold its buffer with a reference count of your own.
+> * `free_cb` is called once for each buffer, by the first `edge264_decode_nal` or `edge264_get_frame` after it is no longer used by the decoder nor lent, or by `edge264_close`. To keep a frame longer without copying it, hold its buffer with a reference count of your own.
 
-<code>int <b>edge264_decode_NAL</b>(dec, buf, end, unref_cb, unref_arg)</code>
+<code>int <b>edge264_decode_nal</b>(dec, buf, size, nal_ref, frame_ref)</code>
 
 > Decode a single NAL unit of any type.
 > * `Edge264Decoder * dec` - initialized decoding context
-> * `const uint8_t * buf` - first byte of NAL unit (containing `nal_unit_type`)
-> * `const uint8_t * end` - first byte past the buffer (must be greater than `buf`)
-> * `void (* unref_cb)(int ret, void * unref_arg)` (`Edge264UnrefCb`) - if not NULL, a function that may be called from another thread to signal the end of parsing and release the NAL buffer (a reference to the frame is kept only when `edge264_decode_NAL` returns `0`), with `ret` being the result after parsing the slice (`0`, or `EDGE264_BADSTREAM` if it turned out to be invalid)
-> * `void * unref_arg` - custom value that will be passed to `unref_cb`
+> * `const uint8_t * buf` - first byte of NAL unit, after the start code (containing `nal_unit_type`)
+> * `size_t size` - number of bytes in the NAL unit
+> * `void * nal_ref` - custom value that will be passed to `nal_cb`
+> * `void * frame_ref` - custom value that will be returned in `Edge264Frame`, taken from the first accepted slice of each frame (e.g. to retrieve its timestamp)
 
 > Return codes:
 > * `0` - success
 > * `EDGE264_FULL` - the decoder holds too many frames: get a frame with `edge264_get_frame`, then resend the same NAL
 > * `EDGE264_NOTSUP` - the NAL uses a feature that edge264 does not support, or an effective level above `max_level`, it was ignored
 > * `EDGE264_BADSTREAM` - the NAL is invalid, it was ignored and its frames are concealed
-> * `EDGE264_BADPARAM` - `dec == NULL`, `buf == NULL` or `buf >= end`
+> * `EDGE264_BADPARAM` - `dec == NULL`, `buf == NULL` or `size == 0`
 > * `EDGE264_NOMEM` - `malloc` (or `alloc_cb`) failed, the call had no effect and may be retried
 
 <code>int <b>edge264_get_frame</b>(dec, out)</code>
@@ -314,6 +315,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > 	void *alloc_ref_mvc; // second view
 > 	int64_t display_poc; // display order, increasing (even across new sequences) except on OUTOFORDER frames, lower half is PicOrderCnt
 > 	uint32_t frame_flags; // EDGE264_FRM_* bits
+> 	void *frame_ref; // from the frame's first accepted slice
 > } Edge264Frame;
 > ```
 
@@ -340,7 +342,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 
 # Programming techniques
 
-edge264 carries a goal of experimenting unusual programming techniques, to keep pushing performance and robustness as far as possible. These techniques were presented at [FOSDEM'24](https://fosdem.org/2024/schedule/event/fosdem-2024-2931-innovations-in-h-264-avc-software-decoding-architecture-and-optimization-of-a-block-based-video-decoder-to-reach-10-faster-speed-and-3x-code-reduction-over-the-state-of-the-art-/), [FOSDEM'25](https://fosdem.org/2025/schedule/event/fosdem-2025-5455-more-innovations-in-h-264-avc-software-decoding/) and [FOSDEM'26](https://fosdem.org/2026/schedule/event/ADXJMU-innovations-with-yaml-cabac-simd-in-h264-decoding/).
+edge264 carries a goal of experimenting modern programming techniques, to keep pushing performance and robustness as far as possible. These techniques were presented at [FOSDEM'24](https://fosdem.org/2024/schedule/event/fosdem-2024-2931-innovations-in-h-264-avc-software-decoding-architecture-and-optimization-of-a-block-based-video-decoder-to-reach-10-faster-speed-and-3x-code-reduction-over-the-state-of-the-art-/), [FOSDEM'25](https://fosdem.org/2025/schedule/event/fosdem-2025-5455-more-innovations-in-h-264-avc-software-decoding/) and [FOSDEM'26](https://fosdem.org/2026/schedule/event/ADXJMU-innovations-with-yaml-cabac-simd-in-h264-decoding/).
 
 1. [Single header file](src/edge264_internal.h) - It contains all struct definitions, common constants and enums, SIMD aliases, inline functions and macros, and exported functions for each source file. To understand the code base you should look at this file first.
 2. [Code blocks instead of functions](src/edge264_slice.c) - The main decoding loop is a forward pipeline designed as a DAG loosely resembling hardware decoders, with nodes being non-inlined functions and edges being tail calls. It helps share code branches wherever possible, thus reduces code size to help fit in L1 cache.

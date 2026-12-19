@@ -56,15 +56,14 @@ extern "C" {
 #define EDGE264_BADPARAM 7
 #define EDGE264_NOMEM 8
 
-#define EDGE264_SET_NONALCOPY (1 << 0)
+#define EDGE264_SET_NONALCOPY (1 << 0) // NALs are valid until end of sequence, don't copy them when nal_cb==NULL
 
 #define EDGE264_FRM_OUTOFORDER (1 << 2)
 
 typedef struct Edge264Decoder Edge264Decoder;
 
 typedef void (*Edge264LogCb)(void *log_ctx, const char *str);
-typedef void (*Edge264NalCb)(void *nal_ctx, const uint8_t *buf, int ret);
-typedef void (*Edge264UnrefCb)(int ret, void *unref_arg);
+typedef void (*Edge264NalCb)(void *nal_ctx, void *nal_ref, int ret);
 typedef void *(*Edge264AllocCb)(void *alloc_ctx, size_t size, size_t align, void **alloc_ref);
 typedef void (*Edge264FreeCb)(void *alloc_ctx, void *ptr, void *alloc_ref);
 
@@ -72,7 +71,7 @@ typedef struct Edge264Settings {
 	Edge264LogCb log_cb; // receives one YAML block per NAL/SEI/macroblock
 	                     // called from main thread except slice timings and macroblocks in multithreading
 	void *log_ctx;
-	Edge264NalCb nal_cb; // not used yet
+	Edge264NalCb nal_cb; // gives back each NAL consumed, maybe from a worker thread (NULL: NALs are copied for workers)
 	void *nal_ctx;
 	Edge264AllocCb alloc_cb; // called on main thread to request a samples buffer for each frame (NULL: internal)
 	Edge264FreeCb free_cb; // called on main thread to give back a samples buffer
@@ -105,17 +104,18 @@ typedef struct Edge264Frame {
 	void *alloc_ref_mvc; // second view
 	int64_t display_poc; // always increasing except when flagged OUTOFORDER, lower half is PicOrderCnt
 	uint32_t frame_flags; // EDGE264_FRM_* bits
+	void *frame_ref; // from the frame's first accepted slice
 } Edge264Frame;
 
 EDGE264_API unsigned edge264_version(void);
 EDGE264_API const char *edge264_version_string(void);
-EDGE264_API const uint8_t *edge264_find_start_code(const uint8_t *buf, const uint8_t *end, int four_byte);
+EDGE264_API size_t edge264_find_start_code(const uint8_t *buf, size_t size, int four_byte);
 EDGE264_API int edge264_open(Edge264Decoder **pdec, const Edge264Settings *s);
 EDGE264_API void edge264_close(Edge264Decoder **pdec);
 EDGE264_API void edge264_end_sequence(Edge264Decoder *dec);
 EDGE264_API void edge264_end_stream(Edge264Decoder *dec);
 EDGE264_API void edge264_discard_frames(Edge264Decoder *dec);
-EDGE264_API int edge264_decode_NAL(Edge264Decoder *dec, const uint8_t *buf, const uint8_t *end, Edge264UnrefCb unref_cb, void *unref_arg);
+EDGE264_API int edge264_decode_nal(Edge264Decoder *dec, const uint8_t *buf, size_t size, void *nal_ref, void *frame_ref);
 EDGE264_API int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out);
 
 #ifdef __cplusplus

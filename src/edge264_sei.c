@@ -118,7 +118,7 @@ static int parse_pan_scan_rect(Edge264Decoder *dec) {
  * first. The result of each message is only logged.
  */
 typedef int (*SEI_Parser)(Edge264Decoder *dec);
-int ADD_VARIANT(edge264_parse_sei)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg)
+int ADD_VARIANT(edge264_parse_sei)(Edge264Decoder *dec)
 {
 	static const char * const sei_type_names[4] = {
 		[0] = "Buffering period",

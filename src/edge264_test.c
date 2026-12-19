@@ -18,7 +18,7 @@
 #endif
 #include "edge264_internal.h"
 
-#define COMPLETE -1 // local results of a file, besides the codes of edge264_decode_NAL
+#define COMPLETE -1 // local results of a file, besides the codes of edge264_decode_nal
 #define FLAGGED -2
 
 
@@ -351,14 +351,15 @@ static int decode_file(const char *name0)
 		moveup = "\e[A\e[K";
 		
 		// decode the entire file and FAIL on any error
-		nal = edge264_find_start_code(nal, end0, 0) + 3; // skip the [0]001 delimiter
+		nal += edge264_find_start_code(nal, s0, 0) + 3; // skip the [0]001 delimiter
 		int res;
 		do {
 			if (nal < end0) {
-				const uint8_t *end = edge264_find_start_code(nal, end0, 0);
-				res = edge264_decode_NAL(d, nal, end, NULL, NULL);
+				size_t size = edge264_find_start_code(nal, end0 - nal, 0);
+				// may read up to the next 16-byte boundary after the NAL, which is safe but reported by AddressSanitizer on unpadded buffers
+				res = edge264_decode_nal(d, nal, size, NULL, NULL);
 				if (res != EDGE264_FULL)
-					nal = end + 3;
+					nal += size + 3;
 			} else {
 				edge264_end_stream(d);
 				res = COMPLETE;
@@ -415,7 +416,7 @@ int main(int argc, char *argv[])
 	const char *file_name = "conformance";
 	int benchmark = 0;
 	int help = 0;
-	Edge264Settings s = {.n_threads = 1};
+	Edge264Settings s = {.n_threads = 1, .flags = EDGE264_SET_NONALCOPY};
 	for (int i = 1; i < argc; i++) {
 		if (argv[i][0] != '-') {
 			file_name = argv[i];

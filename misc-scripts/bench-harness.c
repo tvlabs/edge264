@@ -53,7 +53,7 @@ int main(int argc, char *argv[]) {
 	memset(buf + size, 0, 16);
 	const uint8_t *end0 = buf + size;
 
-	Edge264Settings s = {.n_threads = n_threads == 0 ? 1 : n_threads < 0 ? 0 : n_threads};
+	Edge264Settings s = {.flags = EDGE264_SET_NONALCOPY, .n_threads = n_threads == 0 ? 1 : n_threads < 0 ? 0 : n_threads};
 	Edge264Decoder *dec;
 	if (edge264_open(&dec, &s)) {
 		fprintf(stderr, "cannot open decoder\n");
@@ -63,16 +63,16 @@ int main(int argc, char *argv[]) {
 	uint32_t crc = 0xffffffff;
 	long frames = 0;
 	int64_t cpu = 0, proc0 = now_ns(CLOCK_PROCESS_CPUTIME_ID), wall0 = now_ns(CLOCK_MONOTONIC);
-	const uint8_t *nal = edge264_find_start_code(buf, end0, 0);
+	const uint8_t *nal = buf + edge264_find_start_code(buf, size, 0);
 	nal += 3 + (nal + 2 < end0 && nal[2] == 0);
 	int res;
 	do {
 		int64_t t0 = now_ns(CLOCK_THREAD_CPUTIME_ID);
 		if (nal < end0) {
-			const uint8_t *end = edge264_find_start_code(nal, end0, 0);
-			res = edge264_decode_NAL(dec, nal, end, NULL, NULL);
+			size_t nal_size = edge264_find_start_code(nal, end0 - nal, 0);
+			res = edge264_decode_nal(dec, nal, nal_size, NULL, NULL);
 			if (res != EDGE264_FULL)
-				nal = end + 3;
+				nal += nal_size + 3;
 		} else {
 			edge264_end_stream(dec);
 			res = -1; // marks a complete decoding

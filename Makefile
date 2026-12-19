@@ -249,7 +249,7 @@ else ifeq ($(OS),android)
 else ifeq ($(OS),windows)
   override LIBFLAGS := -shared $(LDFLAGS) $(LIBFLAGS)
 else ifeq ($(OS),wasm)
-  override LIBFLAGS := -sEXPORTED_FUNCTIONS=_malloc,_free,_edge264_version,_edge264_version_string,_edge264_find_start_code,_edge264_open,_edge264_close,_edge264_end_sequence,_edge264_end_stream,_edge264_discard_frames,_edge264_decode_NAL,_edge264_get_frame $(LDFLAGS) $(LIBFLAGS)
+  override LIBFLAGS := -sEXPORTED_FUNCTIONS=_malloc,_free,_edge264_version,_edge264_version_string,_edge264_find_start_code,_edge264_open,_edge264_close,_edge264_end_sequence,_edge264_end_stream,_edge264_discard_frames,_edge264_decode_nal,_edge264_get_frame $(LDFLAGS) $(LIBFLAGS)
 endif
 
 # ---- Linker flags for the executables ----------------------------------------

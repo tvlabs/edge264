@@ -110,11 +110,12 @@ typedef int32_t i32x16 __attribute__((vector_size(64))); // for initialization o
  * to bitstream functions without offsets.
  */
 typedef struct {
-	const uint8_t *end; // first byte past end of buffer, capped to 001 or 000 sequence when detected
+	const uint8_t *end; // first byte past end of buffer, capped to 001 or 000 sequence when detected, NULL in dec once a task is in charge of calling nal_cb
 	ptrdiff_t cpb_off; // CPB offset relative to end (CPB = end + cpb_off), positive when overreading
 	union { size_t lsb_cache; size_t range; };
 	union { size_t msb_cache; size_t offset; };
 	int oob; // set when get_ue/get_se read an out-of-bounds value (returned as 0)
+	void *nal_ref; // argument of decode_nal to pass to nal_cb
 } Edge264GetBits;
 
 
@@ -288,8 +289,8 @@ typedef struct {
 	int32_t first_mb_in_slice; // 0..139263
 	uint64_t prev_long_term_frames;
 	union { int8_t QP[3]; i8x4 QP_s; }; // same as mb
-	Edge264UnrefCb unref_cb; // copy from decode_NAL
-	void *unref_arg; // copy from decode_NAL
+	uint8_t *nal_copy; // copy of the NAL for worker threads, kept across tasks and grown on demand
+	size_t nal_capacity; // allocated size of nal_copy
 	Edge264Macroblock *mb_buffer;
 	Edge264Macroblock *mbCol_buffer;
 	uint8_t *samples_buffers[64];
@@ -434,7 +435,7 @@ typedef struct {
  * _ When selected by the "bumping" process for output, it is marked in
  *   output_frames (it may still be in the DPB, though not waiting for output).
  * _ edge264_get_frame yields the bumped frame with lowest POC, and lends it
- *   until the next decode_NAL or get_frame, which gives back unused samples if
+ *   until the next decode_nal or get_frame, which gives back unused samples if
  *   they come from the application.
  * 
  * Ref flags are stored in prev_short_term_frames and prev_long_term_frames bitfields:
@@ -462,7 +463,7 @@ typedef struct {
  * been yielded by edge264_get_frame, and it is not being used as a reference in
  * the asynchronous decoding of another frame.
  */
-typedef int (*Parser)(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
+typedef int (*Parser)(Edge264Decoder *dec);
 typedef struct Edge264Decoder {
 	// decoder scope
 	Edge264GetBits gb; // must be first in the struct to use the same pointer for bitstream functions
@@ -470,12 +471,14 @@ typedef struct Edge264Decoder {
 	int8_t nal_ref_idc; // 2 significant bits, value for the current NAL
 	int8_t nal_unit_type; // 5 significant bits, value for the current NAL
 	int8_t IdrPicFlag; // 1 significant bit, value for the current slice NAL
-	int8_t inter_view_flag; // 1 significant bit, value of the current prefix NAL
+	int8_t inter_view_flag; // 1 significant bit, value of the last prefix NAL until a base slice is accepted
 	uint8_t max_pps_id; // 0..255, last index of PPS
 	uint32_t prevFrameId; // starts at UINT_MAX to wrap to 0 for the first frame
 	int32_t poc_msb; // upper 32 bits of 64-bit POCs, incremented at each GOP
 	int32_t plane_size_Y;
 	int32_t plane_size_C;
+	const uint8_t *nal_buf; // arguments of decode_nal for the current NAL
+	void *frame_ref;
 	Parser parse_nal_unit[32];
 	Edge264PicParameterSet *PPS; // [pic_parameter_set_id], grown in powers of 2
 	void *(*worker_loop)(void *);
@@ -507,6 +510,7 @@ typedef struct Edge264Decoder {
 	uint64_t output_frames; // bitfield for frames that have been bumped for output and not returned by get_frame yet
 	uint64_t erroneous_frames; // bitfield for frames with concealed macroblocks or inferred from a frame_num gap
 	int64_t last_output_poc; // highest POC returned by get_frame, frames below it are output with EDGE264_FRM_OUTOFORDER
+	void *frame_refs[64]; // values of frame_ref for the first slice of each frame, shared by both views
 	uint32_t FrameIds[64]; // unique identifiers for each frame, incremented in decoding order
 	int32_t FrameNums[64]; // signed to be used along FieldOrderCnt in initial reference ordering
 	int64_t FieldOrderCnt[64][2]; // [pic][top/bottom], upper half is poc_msb of the GOP to keep output in increasing order
@@ -626,6 +630,7 @@ static inline uint32_t hash_frame(uint32_t crc, const Edge264Frame *frame) {
 	memset(&f.stride_Y, 0, offsetof(Edge264Frame, FrameId) - offsetof(Edge264Frame, stride_Y));
 	crc = crc32c(crc, (const uint32_t *)&f.bit_depth_Y, 8);
 	crc = crc32c_u32(crc, f.frame_flags);
+	crc = crc32c_u32(crc, (uintptr_t)f.frame_ref);
 
 	for (int view = 0; view < 2; view++) {
 		const uint8_t * const *planes = view ? f.samples_mvc : f.samples;
@@ -1594,30 +1599,30 @@ void *edge264_worker_loop(void *d);
 void *edge264_worker_loop_v2(void *d);
 void *edge264_worker_loop_v3(void *d);
 void *edge264_worker_loop_log(void *d);
-int edge264_parse_slice_layer_without_partitioning(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_slice_layer_without_partitioning_v2(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_slice_layer_without_partitioning_v3(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_slice_layer_without_partitioning_log(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_access_unit_delimiter(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_access_unit_delimiter_v2(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_access_unit_delimiter_v3(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_access_unit_delimiter_log(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_sei_log(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_nal_unit_header_extension(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_nal_unit_header_extension_v2(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_nal_unit_header_extension_v3(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_nal_unit_header_extension_log(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_pic_parameter_set(Edge264Decoder *dec,  Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_pic_parameter_set_v2(Edge264Decoder *dec,  Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_pic_parameter_set_v3(Edge264Decoder *dec,  Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_pic_parameter_set_log(Edge264Decoder *dec,  Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_seq_parameter_set(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_seq_parameter_set_v2(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_seq_parameter_set_v3(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_seq_parameter_set_log(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_end_of_sequence(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_end_of_sequence_v2(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_end_of_sequence_v3(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
-int edge264_parse_end_of_sequence_log(Edge264Decoder *dec, Edge264UnrefCb unref_cb, void *unref_arg);
+int edge264_parse_slice_layer_without_partitioning(Edge264Decoder *dec);
+int edge264_parse_slice_layer_without_partitioning_v2(Edge264Decoder *dec);
+int edge264_parse_slice_layer_without_partitioning_v3(Edge264Decoder *dec);
+int edge264_parse_slice_layer_without_partitioning_log(Edge264Decoder *dec);
+int edge264_parse_access_unit_delimiter(Edge264Decoder *dec);
+int edge264_parse_access_unit_delimiter_v2(Edge264Decoder *dec);
+int edge264_parse_access_unit_delimiter_v3(Edge264Decoder *dec);
+int edge264_parse_access_unit_delimiter_log(Edge264Decoder *dec);
+int edge264_parse_sei_log(Edge264Decoder *dec);
+int edge264_parse_nal_unit_header_extension(Edge264Decoder *dec);
+int edge264_parse_nal_unit_header_extension_v2(Edge264Decoder *dec);
+int edge264_parse_nal_unit_header_extension_v3(Edge264Decoder *dec);
+int edge264_parse_nal_unit_header_extension_log(Edge264Decoder *dec);
+int edge264_parse_pic_parameter_set(Edge264Decoder *dec);
+int edge264_parse_pic_parameter_set_v2(Edge264Decoder *dec);
+int edge264_parse_pic_parameter_set_v3(Edge264Decoder *dec);
+int edge264_parse_pic_parameter_set_log(Edge264Decoder *dec);
+int edge264_parse_seq_parameter_set(Edge264Decoder *dec);
+int edge264_parse_seq_parameter_set_v2(Edge264Decoder *dec);
+int edge264_parse_seq_parameter_set_v3(Edge264Decoder *dec);
+int edge264_parse_seq_parameter_set_log(Edge264Decoder *dec);
+int edge264_parse_end_of_sequence(Edge264Decoder *dec);
+int edge264_parse_end_of_sequence_v2(Edge264Decoder *dec);
+int edge264_parse_end_of_sequence_v3(Edge264Decoder *dec);
+int edge264_parse_end_of_sequence_log(Edge264Decoder *dec);
 
 #endif

@@ -200,7 +200,6 @@ static Edge264Macroblock unavail_mb = {
 typedef struct {
 	Edge264Format fmt; // reorder_depth, max_frame_buffers and is_mvc stay 0 as they depend on both views
 	uint8_t ChromaArrayType; // 0..3
-	uint8_t BitDepth_C; // 8..14
 	uint16_t pic_width_in_mbs; // 1..1023
 	uint16_t pic_height_in_mbs; // 1..1055
 	uint8_t qpprime_y_zero_transform_bypass_flag; // 0..1
@@ -275,6 +274,7 @@ typedef struct {
 	uint16_t pic_width_in_mbs; // 1..1023
 	uint16_t pic_height_in_mbs; // 1..1055
 	uint16_t stride[3]; // 16..65472 (at max width, 16bit & field pic), [iYCbCr]
+	uint16_t max_sample; // 255..16383
 	uint32_t FrameId;
 	int32_t plane_size_Y;
 	int32_t plane_size_C;
@@ -287,7 +287,6 @@ typedef struct {
 	Edge264Macroblock *mb_buffer;
 	Edge264Macroblock *mbCol_buffer;
 	uint8_t *samples_buffers[64];
-	union { uint16_t samples_clip[3][8]; i16x8 samples_clip_v[3]; }; // [iYCbCr], maximum sample value
 	union { int8_t RefPicList[2][32]; int64_t RefPicList_l[8]; i8x16 RefPicList_v[4]; }; // -1..63
 	union { int16_t diff_poc[64]; i16x8 diff_poc_v[8]; }; // -32768..32767
 	Edge264PicParameterSet pps;

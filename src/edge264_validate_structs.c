@@ -80,7 +80,6 @@ static void ASNAME(Edge264SeqParameterSet)(const Edge264SeqParameterSet *sps) {
 	ASCHECK(sps->fmt.chroma_format_idc <= 3);
 	ASCHECK(sps->ChromaArrayType == sps->fmt.chroma_format_idc || (sps->fmt.chroma_format_idc == 3 && sps->ChromaArrayType == 0));
 	ASCHECK(sps->fmt.bit_depth >= 8 && sps->fmt.bit_depth <= 14);
-	ASCHECK(sps->BitDepth_C >= 8 && sps->BitDepth_C <= 14);
 	ASCHECK(sps->pic_width_in_mbs >= 1 && sps->pic_width_in_mbs <= 1023);
 	ASCHECK(sps->pic_height_in_mbs >= 1 && sps->pic_height_in_mbs <= 1055);
 	ASCHECK(sps->pic_width_in_mbs * sps->pic_height_in_mbs <= 139264); // level 6.2
@@ -156,8 +155,8 @@ static void ASNAME(Edge264Task_fields)(const Edge264Task *t) {
 	ASCHECK((t->frame_flip_bit & ~1) == 0);
 	ASCHECK(t->pic_width_in_mbs >= 1 && t->pic_width_in_mbs <= 1023);
 	ASCHECK(t->pic_height_in_mbs >= 1 && t->pic_height_in_mbs <= 1055);
-	int stride_shift_Y = 4 + t->field_pic_flag + (t->samples_clip[0][0] != 255);
-	int stride_shift_C = 3 + t->field_pic_flag + (t->samples_clip[1][0] != 255) + (t->ChromaArrayType == 3);
+	int stride_shift_Y = 4 + t->field_pic_flag + (t->max_sample != 255);
+	int stride_shift_C = 3 + t->field_pic_flag + (t->max_sample != 255) + (t->ChromaArrayType == 3);
 	ASCHECK(t->stride[0] >= (t->pic_width_in_mbs << stride_shift_Y) && t->stride[0] <= 65472 && (t->stride[0] & ((1 << stride_shift_Y) - 1)) == 0);
 	ASCHECK(t->stride[1] >= (t->pic_width_in_mbs << stride_shift_C) && t->stride[1] <= 65472 && (t->stride[1] & ((1 << stride_shift_C) - 1)) == 0);
 	ASCHECK(t->stride[2] >= (t->pic_width_in_mbs << stride_shift_C) && t->stride[2] <= 65472 && (t->stride[2] & ((1 << stride_shift_C) - 1)) == 0);
@@ -168,11 +167,7 @@ static void ASNAME(Edge264Task_fields)(const Edge264Task *t) {
 	ASCHECK(t->QP[0] >= -36 && t->QP[0] <= 51 && t->QP[1] >= -36 && t->QP[1] <= 39 && t->QP[2] >= -36 && t->QP[2] <= 39); // 8.5.8
 	ASCHECK(t->mb_buffer != NULL);
 	ASCHECK(t->mbCol_buffer != NULL);
-	ASCHECK(t->samples_clip[0][0] >= 255 && t->samples_clip[0][0] <= 16383 && (t->samples_clip[0][0] & (t->samples_clip[0][0] + 1)) == 0);
-	ASCHECK(t->samples_clip[1][0] >= 255 && t->samples_clip[1][0] <= 16383 && (t->samples_clip[1][0] & (t->samples_clip[1][0] + 1)) == 0);
-	ASALL(t->samples_clip_v[0] == set16(t->samples_clip[0][0]));
-	ASALL(t->samples_clip_v[1] == set16(t->samples_clip[1][0]));
-	ASALL(t->samples_clip_v[2] == t->samples_clip_v[1]);
+	ASCHECK(t->max_sample >= 255 && t->max_sample <= 16383 && (t->max_sample & (t->max_sample + 1)) == 0);
 	for (int i = 0; i < 4; i++)
 		ASALL((t->RefPicList_v[i] >= set8(-1)) & (t->RefPicList_v[i] <= set8(63)));
 	// no constraint on diff_poc

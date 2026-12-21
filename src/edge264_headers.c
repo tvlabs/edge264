@@ -333,8 +333,7 @@ static void recover_frame(Edge264Decoder *dec, int currPic) {
 	c.t.plane_size_C = dec->plane_size_C;
 	c.t.mb_buffer = (Edge264Macroblock *)dec->mb_buffers[currPic];
 	memcpy(c.t.samples_buffers, dec->samples_buffers, sizeof(c.t.samples_buffers));
-	c.t.samples_clip_v[0] = set16((1 << sps->fmt.bit_depth) - 1);
-	c.t.samples_clip_v[1] = c.t.samples_clip_v[2] = set16((1 << sps->BitDepth_C) - 1);
+	c.t.max_sample = (1 << sps->fmt.bit_depth) - 1;
 	
 	// find reference with closest POC for inter concealment
 	int ref = -1;
@@ -390,8 +389,8 @@ static void recover_frame(Edge264Decoder *dec, int currPic) {
 				mb->refIdx_s[1] = -1;
 				decode_P_skip(ctx);
 			} else {
-				decode_intra16x16(pY, stride_Y, I16x16_DC_8 + (unavail16x16 & 3), c.t.samples_clip_v[0]);
-				decode_intraChroma(pC, stride_C, IC8x8_DC_8 + (unavail16x16 & 3), c.t.samples_clip_v[1]);
+				decode_intra16x16(pY, stride_Y, I16x16_DC_8 + (unavail16x16 & 3), set16(c.t.max_sample));
+				decode_intraChroma(pC, stride_C, IC8x8_DC_8 + (unavail16x16 & 3), set16(c.t.max_sample));
 				mb->refIdx_l = mb->refPic_l = -1;
 				for (int k = 0; k < 8; k++)
 					mb->mvs_v[k] = (i16x8){};
@@ -1228,8 +1227,7 @@ static void initialize_task(Edge264Decoder *dec, Edge264SeqParameterSet *sps, Ed
 	t->plane_size_C = dec->plane_size_C;
 	t->mb_buffer = (Edge264Macroblock *)dec->mb_buffers[currPic];
 	memcpy(t->samples_buffers, dec->samples_buffers, sizeof(t->samples_buffers));
-	t->samples_clip_v[0] = set16((1 << sps->fmt.bit_depth) - 1);
-	t->samples_clip_v[1] = t->samples_clip_v[2] = set16((1 << sps->BitDepth_C) - 1);
+	t->max_sample = (1 << sps->fmt.bit_depth) - 1;
 
 	// slice-level fields
 	memcpy(&t->gb, &dec->gb, sizeof(dec->gb)); // GCC-14 may crash on struct assignment
@@ -1987,7 +1985,7 @@ static void parse_vui_parameters(Edge264Decoder *dec, Edge264SeqParameterSet *sp
 		int motion_vectors_over_pic_boundaries_flag = get_u1(&dec->gb);
 		log_dec(dec, "    motion_vectors_over_pic_boundaries_flag: %u\n",
 			motion_vectors_over_pic_boundaries_flag);
-		int RawMbBits = 256 * sps->fmt.bit_depth + (64 << sps->fmt.chroma_format_idc & ~64) * sps->BitDepth_C;
+		int RawMbBits = (256 + (64 << sps->fmt.chroma_format_idc & ~64)) * sps->fmt.bit_depth;
 		int max_bytes_per_pic_denom = get_ue16(&dec->gb, 16);
 		if (max_bytes_per_pic_denom)
 			log_dec(dec, "    max_bytes_per_pic: %u\n", (sps->pic_width_in_mbs * sps->pic_height_in_mbs * RawMbBits) / (8 * max_bytes_per_pic_denom));
@@ -2188,7 +2186,6 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 		.fmt.chroma_format_idc = 1,
 		.fmt.bit_depth = 8,
 		.ChromaArrayType = 1,
-		.BitDepth_C = 8,
 		.log2_max_pic_order_cnt_lsb = 16,
 		.initial_cpb_removal_delay_length = 24,
 		.cpb_removal_delay_length = 24,
@@ -2227,15 +2224,15 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 		sps.fmt.bit_depth = 8 + get_ue16(&dec->gb, 6);
 		if (sps.fmt.bit_depth > 8)
 			ret = EDGE264_NOTSUP, dec->nal_text = "bit depth above 8";
-		sps.BitDepth_C = 8 + get_ue16(&dec->gb, 6);
-		if (sps.BitDepth_C != sps.fmt.bit_depth)
+		int BitDepth_C = 8 + get_ue16(&dec->gb, 6);
+		if (BitDepth_C != sps.fmt.bit_depth)
 			ret = EDGE264_NOTSUP, dec->nal_text = "different luma and chroma bit depths";
 		sps.qpprime_y_zero_transform_bypass_flag = get_u1(&dec->gb);
 		if (sps.qpprime_y_zero_transform_bypass_flag)
 			ret = EDGE264_NOTSUP, dec->nal_text = "lossless transform bypass";
 		log_dec(dec, "  bit_depth: {luma: %u, chroma: %u}%s\n"
 			"  qpprime_y_zero_transform_bypass_flag: %u%s\n",
-			sps.fmt.bit_depth, sps.BitDepth_C, unsup_if(sps.fmt.bit_depth + sps.BitDepth_C != 16),
+			sps.fmt.bit_depth, BitDepth_C, unsup_if(sps.fmt.bit_depth + BitDepth_C != 16),
 			sps.qpprime_y_zero_transform_bypass_flag, unsup_if(sps.qpprime_y_zero_transform_bypass_flag));
 		sps.seq_scaling_matrix_present_flag = get_u1(&dec->gb);
 		if (sps.seq_scaling_matrix_present_flag) {
@@ -2305,9 +2302,9 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 	if ((sps.fmt.stride_luma & 2047) == 0) // add an offset to stride if it is a multiple of 2048
 		sps.fmt.stride_luma += 16 << (sps.fmt.bit_depth > 8);
 	if (sps.fmt.chroma_format_idc > 0) {
-		sps.fmt.stride_chroma = sps.fmt.width << (sps.fmt.chroma_format_idc == 3) << (sps.BitDepth_C > 8);
+		sps.fmt.stride_chroma = sps.fmt.width << (sps.fmt.chroma_format_idc == 3) << (sps.fmt.bit_depth > 8);
 		if ((sps.fmt.stride_chroma & 4095) == 0) // add an offset to stride if it is a multiple of 4096
-			sps.fmt.stride_chroma += 8 << (sps.fmt.chroma_format_idc == 3) << (sps.BitDepth_C > 8);
+			sps.fmt.stride_chroma += 8 << (sps.fmt.chroma_format_idc == 3) << (sps.fmt.bit_depth > 8);
 	}
 	if (movemask(set8(profile_idc) == ((u8x16){44, 86, 100, 110, 122, 244})) &&
 		(constraint_set_flags & 1 << 4)) {

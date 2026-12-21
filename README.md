@@ -278,6 +278,11 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > * `alloc_cb` returns a buffer of `size` bytes aligned on `align` bytes (no initialization needed), or NULL on failure. `format` describes the frame it is for, and is only valid during the call. The value it stores in `*alloc_ref` (NULL by default) is given back in `Edge264Frame` and to `free_cb`.
 > * `free_cb` is called once for each buffer, by the first `edge264_decode_nal` or `edge264_get_frame` after it is no longer used by the decoder nor lent, or by `edge264_close`. To keep a frame longer without copying it, hold its buffer with a reference count of your own.
 
+<code>void <b>edge264_close</b>(pdec)</code>
+
+> Deallocate the entire decoding context, and unset the pointer.
+> * `Edge264Decoder ** pdec` - pointer to a decoding context, initialized or not
+
 <code>int <b>edge264_decode_nal</b>(dec, buf, size, nal_ref, frame_ref)</code>
 
 > Decode a single NAL unit of any type.
@@ -334,27 +339,18 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 <code>void <b>edge264_discard_frames</b>(dec)</code>
 
 > For use when seeking, stop all background processing and discard all stored and pending frames. Parameter sets are kept, so decoding resumes with the next NALs sent.
-> * `Edge264Decoder * dec` - initialized decoding context, or NULL (no effect)
 
 <code>void <b>edge264_end_access_unit</b>(dec)</code>
 
 > Emulates an Access Unit Delimiter NAL: end the current frame, so that a frame needing no reordering is output at once instead of when the next frame starts.
-> * `Edge264Decoder * dec` - initialized decoding context, or NULL (no effect)
 
 <code>void <b>edge264_end_sequence</b>(dec)</code>
 
 > Emulates an End of Sequence NAL: end the current frame and make all remaining frames ready for output. All parameter sets are kept. New NALs may be sent right away, their frames come after.
-> * `Edge264Decoder * dec` - initialized decoding context, or NULL (no effect)
 
 <code>void <b>edge264_end_stream</b>(dec)</code>
 
 > Emulates an End of Stream NAL: same as End of Sequence, plus discards all parameter sets (useful with MVC to force reverting to 2D).
-> * `Edge264Decoder * dec` - initialized decoding context, or NULL (no effect)
-
-<code>void <b>edge264_close</b>(pdec)</code>
-
-> Deallocate the entire decoding context, and unset the pointer.
-> * `Edge264Decoder ** pdec` - pointer to a decoding context, initialized or not
 
 
 # Programming techniques

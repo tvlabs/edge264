@@ -160,7 +160,7 @@ static noinline void add_idct4x4(Edge264Context *ctx, int iYCbCr, int DCidx, uin
 	// addition to values in place, clipping and storage
 	size_t stride = ctx->t.stride[iYCbCr];
 	DECL_SSTRIDE(stride);
-	if (ctx->t.samples_clip[iYCbCr][0] == 255) {
+	if (ctx->t.max_sample == 255) {
 		i8x16 p0 = (i32x4){*(int32_t *)SADDR(p, 0), *(int32_t *)SADDR(p, 1)};
 		i8x16 p1 = (i32x4){*(int32_t *)SADDR(p, 2), *(int32_t *)SADDR(p, 3)};
 		i32x4 u = packus16(addlou8s16(p0, r0), addlou8s16(p1, r1));
@@ -175,7 +175,7 @@ static void add_dc4x4(Edge264Context *ctx, int iYCbCr, int DCidx, uint8_t *p) {
 	i32x4 r = set16((ctx->c[16 + DCidx] + 32) >> 6);
 	size_t stride = ctx->t.stride[iYCbCr];
 	DECL_SSTRIDE(stride);
-	if (ctx->t.samples_clip[iYCbCr][0] == 255) {
+	if (ctx->t.max_sample == 255) {
 		i8x16 p0 = (i32x4){*(int32_t *)SADDR(p, 0), *(int32_t *)SADDR(p, 1)};
 		i8x16 p1 = (i32x4){*(int32_t *)SADDR(p, 2), *(int32_t *)SADDR(p, 3)};
 		i32x4 u = packus16(addlou8s16(p0, r), addlou8s16(p1, r));
@@ -195,7 +195,7 @@ static void add_idct8x8(Edge264Context *ctx, int iYCbCr, uint8_t *dst0)
 {
 	// loading and scaling
 	unsigned qP = ctx->t.QP[iYCbCr];
-	if (ctx->t.samples_clip[iYCbCr][0] == 255) {
+	if (ctx->t.max_sample == 255) {
 		int div = qP / 6;
 		int m = qP % 6;
 		i8x16 nA0 = normAdjust8x8[m * 2];
@@ -416,7 +416,7 @@ static void transform_dc4x4(Edge264Context *ctx, int iYCbCr)
 		// add to predicted samples
 		size_t stride = ctx->t.stride[iYCbCr];
 		uint8_t *p = ctx->samples_mb[iYCbCr];
-		if (ctx->t.samples_clip[iYCbCr][0] == 255) {
+		if (ctx->t.max_sample == 255) {
 			i8x16 p0 = *(i8x16 *)(p             );
 			i8x16 p1 = *(i8x16 *)(p + stride    );
 			i8x16 p2 = *(i8x16 *)(p + stride * 2);
@@ -492,7 +492,7 @@ static void transform_dc2x2(Edge264Context *ctx)
 		// add to predicted samples
 		uint8_t *p = ctx->samples_mb[1];
 		size_t stride = ctx->t.stride[1] >> 1;
-		if (ctx->t.samples_clip[1][0] == 255) {
+		if (ctx->t.max_sample == 255) {
 			i16x8 b0 = addlou8s16(loada64(p             ), lob);
 			i16x8 r0 = addlou8s16(loada64(p + stride    ), lor);
 			i16x8 b1 = addlou8s16(loada64(p + stride * 2), lob);

@@ -597,7 +597,7 @@ static noinline void CAFUNC(parse_NxN_residual)
 				size_t stride = ctx->t.stride[iYCbCr];
 				uint8_t *samples = ctx->samples_mb[iYCbCr] + y444[i4x4] * stride + x444[i4x4];
 				if (!mb->mbIsInterFlag)
-					decode_intra4x4(samples, stride, Intra4x4Modes[mb->Intra4x4PredMode[i4x4]][ctx->unavail_intra[i4x4]], ctx->t.samples_clip_v[iYCbCr]);
+					decode_intra4x4(samples, stride, Intra4x4Modes[mb->Intra4x4PredMode[i4x4]][ctx->unavail_intra[i4x4]], set16(ctx->t.max_sample));
 				if (mb->bits[0] & 1 << bit8x8[i4x4 >> 2]) {
 					int nA = *(mb->nC + iYCbCr * 16 + ctx->A4x4_int8[i4x4]);
 					int nB = *(mb->nC + iYCbCr * 16 + ctx->B4x4_int8[i4x4]);
@@ -627,7 +627,7 @@ static noinline void CAFUNC(parse_NxN_residual)
 				size_t stride = ctx->t.stride[iYCbCr];
 				uint8_t *samples = ctx->samples_mb[iYCbCr] + y444[i8x8 * 4] * stride + x444[i8x8 * 4];
 				if (!mb->mbIsInterFlag)
-					decode_intra8x8(samples, stride, Intra8x8Modes[mb->Intra4x4PredMode[i8x8 * 4]][ctx->unavail_intra[i8x8 * 5]], ctx->t.samples_clip_v[iYCbCr]);
+					decode_intra8x8(samples, stride, Intra8x8Modes[mb->Intra4x4PredMode[i8x8 * 4]][ctx->unavail_intra[i8x8 * 5]], set16(ctx->t.max_sample));
 				if (mb->bits[0] & 1 << bit8x8[i8x8]) {
 					#if !CABAC
 						for (int i4x4 = 0; i4x4 < 4; i4x4++) {
@@ -718,7 +718,7 @@ static inline void CAFUNC(parse_intra_chroma_pred_mode)
 			mb->f.intra_chroma_pred_mode_non_zero = (mode > 0);
 		#endif
 		log_mb(ctx, "%sintra_chroma_pred_mode: %u\n", ctx->log_indent, mode);
-		decode_intraChroma(ctx->samples_mb[1], ctx->t.stride[1] >> 1, IntraChromaModes[mode][ctx->unavail_intra[0]], ctx->t.samples_clip_v[1]);
+		decode_intraChroma(ctx->samples_mb[1], ctx->t.stride[1] >> 1, IntraChromaModes[mode][ctx->unavail_intra[0]], set16(ctx->t.max_sample));
 	}
 }
 
@@ -887,7 +887,7 @@ static noinline void CAFUNC(parse_I_mb, int mb_type_or_ctxIdx)
 			{I16x16_P_8 , I16x16_DC_A_8, I16x16_DC_B_8, I16x16_DC_AB_8, I16x16_P_8 , I16x16_DC_A_8, I16x16_DC_B_8, I16x16_DC_AB_8, I16x16_DC_8, I16x16_DC_A_8, I16x16_DC_B_8, I16x16_DC_AB_8, I16x16_DC_8, I16x16_DC_A_8, I16x16_DC_B_8, I16x16_DC_AB_8},
 		};
 		mb->Intra4x4PredMode_v = (i8x16){2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2};
-		decode_intra16x16(ctx->samples_mb[0], ctx->t.stride[0], Intra16x16Modes[mode][ctx->unavail_intra[0]], ctx->t.samples_clip_v[0]); // FIXME 4:4:4
+		decode_intra16x16(ctx->samples_mb[0], ctx->t.stride[0], Intra16x16Modes[mode][ctx->unavail_intra[0]], set16(ctx->t.max_sample)); // FIXME 4:4:4
 		CACALL(parse_intra_chroma_pred_mode);
 		CAJUMP(parse_Intra16x16_residual);
 		
@@ -914,15 +914,15 @@ static noinline void CAFUNC(parse_I_mb, int mb_type_or_ctxIdx)
 		
 		// PCM is so rare that it should be compact rather than fast
 		int MbWidth = 16, y = 16;
+		int BitDepth = ctz(ctx->t.max_sample + 1);
 		log_mb(ctx, "%spcm_samples:\n"
 			"%s  bits_Y: %u\n"
 			"%s  bits_C: %u\n",
 			ctx->log_indent,
-			ctx->log_indent, ctz(ctx->t.samples_clip[0][0] + 1),
-			ctx->log_indent, ctz(ctx->t.samples_clip[1][0] + 1));
+			ctx->log_indent, BitDepth,
+			ctx->log_indent, BitDepth);
 		for (int iYCbCr = 0; iYCbCr < 3; iYCbCr++) {
 			log_mb(ctx, "%s  %s: [", ctx->log_indent, (const char *)"Y\0\0Cb\0Cr" + iYCbCr * 3);
-			int BitDepth = ctz(ctx->t.samples_clip[iYCbCr][0] + 1);
 			for (uint8_t *p = ctx->samples_mb[iYCbCr]; y-- > 0; p += ctx->t.stride[iYCbCr]) {
 				if (BitDepth == 8) {
 					((uint32_t *)p)[0] = big_endian32(get_uv(&ctx->t.gb, 32));

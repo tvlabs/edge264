@@ -235,6 +235,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 
 > ```c
 > #define EDGE264_SET_NONALCOPY (1 << 0) // NALs are valid until end of sequence, don't copy them when nal_cb==NULL
+> #define EDGE264_FMT_MVC (1 << 0) // two views, given in samples_mvc
 > 
 > typedef struct Edge264Format {
 > 	uint8_t chroma_format_idc; // 1 (4:2:0)
@@ -246,8 +247,8 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > 	uint16_t crop_offsets[4]; // {top,right,bottom,left}, to derive the uncropped frame
 > 	uint8_t reorder_depth; // frames held for reordering
 > 	uint8_t max_frame_buffers; // 1..64, guaranteed if app gets a frame after each access unit
-> 	uint8_t is_mvc;
-> 	uint8_t reserved[11]; // 0
+> 	uint32_t flags; // EDGE264_FMT_* flags
+> 	uint8_t reserved[8]; // 0
 > } Edge264Format;
 > 
 > typedef void (*Edge264LogCb)(void *log_ctx, const char *str);
@@ -277,11 +278,6 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > * `nal_cb` gives back each NAL consumed (i.e. when `edge264_decode_nal` returns less than `EDGE264_FULL`), with the result of its decoding in `ret`. With worker threads it may be called from any of them and out of order.
 > * `alloc_cb` returns a buffer of `size` bytes aligned on `align` bytes (no initialization needed), or NULL on failure. `format` describes the frame it is for, and is only valid during the call. The value it stores in `*alloc_ref` (NULL by default) is given back in `Edge264Frame` and to `free_cb`.
 > * `free_cb` is called once for each buffer, by the first `edge264_decode_nal` or `edge264_get_frame` after it is no longer used by the decoder nor lent, or by `edge264_close`. To keep a frame longer without copying it, hold its buffer with a reference count of your own.
-
-<code>void <b>edge264_close</b>(pdec)</code>
-
-> Deallocate the entire decoding context, and unset the pointer.
-> * `Edge264Decoder ** pdec` - pointer to a decoding context, initialized or not
 
 <code>int <b>edge264_decode_nal</b>(dec, buf, size, nal_ref, frame_ref)</code>
 
@@ -327,7 +323,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > 	uint32_t decode_order; // increasing with decode_nal calls
 > 	int64_t display_order; // increasing with get_frame except when flagged OUTOFORDER
 > 	const uint8_t *samples[3]; // Y/Cb/Cr planes
-> 	const uint8_t *samples_mvc[3]; // second view when fmt.is_mvc is set
+> 	const uint8_t *samples_mvc[3]; // second view with EDGE264_FMT_MVC
 > 	void *frame_ref; // decode_nal arg from the frame's first accepted slice
 > 	void *alloc_ref; // returned by alloc_cb for samples
 > 	void *alloc_ref_mvc;
@@ -351,6 +347,11 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 <code>void <b>edge264_end_stream</b>(dec)</code>
 
 > Emulates an End of Stream NAL: same as End of Sequence, plus discards all parameter sets (useful with MVC to force reverting to 2D).
+
+<code>void <b>edge264_close</b>(pdec)</code>
+
+> Deallocate the entire decoding context, and unset the pointer.
+> * `Edge264Decoder ** pdec` - pointer to a decoding context, initialized or not
 
 
 # Programming techniques

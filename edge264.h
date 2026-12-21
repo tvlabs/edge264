@@ -59,6 +59,8 @@ extern "C" {
 
 #define EDGE264_SET_NONALCOPY (1 << 0) // NALs are valid until end of sequence, don't copy them when nal_cb==NULL
 
+#define EDGE264_FMT_MVC (1 << 0) // two views, given in samples_mvc
+
 #define EDGE264_FRM_CONCEALED (1 << 0) // some macroblocks were concealed, or a view was missing
 #define EDGE264_FRM_BADREFERENCE (1 << 1) // a reference list held a missing frame or a CONCEALED frame
 #define EDGE264_FRM_OUTOFORDER (1 << 2) // output after a frame with a higher display_order
@@ -80,8 +82,8 @@ typedef struct Edge264Format {
 	uint16_t crop_offsets[4]; // {top,right,bottom,left}, to derive the uncropped frame
 	uint8_t reorder_depth; // frames held for reordering
 	uint8_t max_frame_buffers; // 1..64, guaranteed if app gets a frame after each access unit
-	uint8_t is_mvc;
-	uint8_t reserved[11]; // 0
+	uint32_t flags; // EDGE264_FMT_* flags
+	uint8_t reserved[8]; // 0
 } Edge264Format;
 
 typedef void (*Edge264LogCb)(void *log_ctx, const char *str);
@@ -111,7 +113,7 @@ typedef struct Edge264Frame {
 	uint32_t decode_order; // increasing with decode_nal calls
 	int64_t display_order; // increasing with get_frame except when flagged OUTOFORDER
 	const uint8_t *samples[3]; // Y/Cb/Cr planes
-	const uint8_t *samples_mvc[3]; // second view when fmt.is_mvc is set
+	const uint8_t *samples_mvc[3]; // second view with EDGE264_FMT_MVC
 	void *frame_ref; // decode_nal arg from the frame's first accepted slice
 	void *alloc_ref; // returned by alloc_cb for samples
 	void *alloc_ref_mvc;

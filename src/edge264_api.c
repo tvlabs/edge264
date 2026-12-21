@@ -514,7 +514,7 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out) {
 	{
 		memset(out, 0, sizeof(*out));
 		out->fmt = dec->format;
-		out->fmt.is_mvc = pic1 >= 0; // 0 for frames preceding the first SSPS
+		out->fmt.flags = (out->fmt.flags & ~EDGE264_FMT_MVC) | (pic1 >= 0 ? EDGE264_FMT_MVC : 0); // unset for frames preceding the first SSPS
 		int top = out->fmt.crop_offsets[0];
 		int left = out->fmt.crop_offsets[3];
 		int offY = top * out->fmt.stride_luma + (left << (out->fmt.bit_depth > 8));

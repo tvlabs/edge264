@@ -198,7 +198,7 @@ static Edge264Macroblock unavail_mb = {
  * trailing_bits are detected.
  */
 typedef struct {
-	Edge264Format fmt; // reorder_depth, max_frame_buffers and is_mvc stay 0 as they depend on both views
+	Edge264Format fmt; // reorder_depth, max_frame_buffers and flags stay 0 as they depend on both views
 	uint8_t ChromaArrayType; // 0..3
 	uint16_t pic_width_in_mbs; // 1..1023
 	uint16_t pic_height_in_mbs; // 1..1055

@@ -2412,12 +2412,12 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 		// compute the format given to the application, from the limits of both views
 		Edge264SeqParameterSet *other = &dec->sps[view ^ 1];
 		Edge264Format format = sps.fmt;
-		format.is_mvc = cap == 8;
+		format.flags = cap == 8 ? EDGE264_FMT_MVC : 0;
 		format.reorder_depth = sps.max_num_reorder_frames;
-		if (format.is_mvc && !new_format)
+		if (format.flags & EDGE264_FMT_MVC && !new_format)
 			format.reorder_depth = maxs(format.reorder_depth, other->max_num_reorder_frames);
 		format.max_frame_buffers = maxs(sps.max_num_ref_frames, 1) + format.reorder_depth + 2;
-		if (format.is_mvc)
+		if (format.flags & EDGE264_FMT_MVC)
 			format.max_frame_buffers += (new_format ? 1 : clip3(1, cap, other->max_num_ref_frames)) + format.reorder_depth + 2;
 		int spare_frame = -1;
 		if (to_3d && !ends_sequence && dec->au.currPic[0] >= 0) { // open AU with 1 frame already

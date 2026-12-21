@@ -330,6 +330,19 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 
 
 
+// FIXME end_access_unit should call this instead of the opposite for better coverage
+void edge264_end_access_unit(Edge264Decoder *dec) {
+	if (dec == NULL)
+		return;
+	if (dec->set.n_threads > 1)
+		pthread_mutex_lock(&dec->lock);
+	end_access_unit(dec);
+	if (dec->set.n_threads > 1)
+		pthread_mutex_unlock(&dec->lock);
+}
+
+
+
 void edge264_end_sequence(Edge264Decoder *dec) {
 	if (dec == NULL)
 		return;

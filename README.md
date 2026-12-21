@@ -336,6 +336,11 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > For use when seeking, stop all background processing and discard all stored and pending frames. Parameter sets are kept, so decoding resumes with the next NALs sent.
 > * `Edge264Decoder * dec` - initialized decoding context, or NULL (no effect)
 
+<code>void <b>edge264_end_access_unit</b>(dec)</code>
+
+> Emulates an Access Unit Delimiter NAL: end the current frame, so that a frame needing no reordering is output at once instead of when the next frame starts.
+> * `Edge264Decoder * dec` - initialized decoding context, or NULL (no effect)
+
 <code>void <b>edge264_end_sequence</b>(dec)</code>
 
 > Emulates an End of Sequence NAL: end the current frame and make all remaining frames ready for output. All parameter sets are kept. New NALs may be sent right away, their frames come after.

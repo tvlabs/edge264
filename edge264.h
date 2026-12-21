@@ -124,6 +124,7 @@ EDGE264_API const char *edge264_version_string(void);
 EDGE264_API size_t edge264_find_start_code(const uint8_t *buf, size_t size, int four_byte);
 EDGE264_API int edge264_open(Edge264Decoder **pdec, const Edge264Settings *s);
 EDGE264_API void edge264_close(Edge264Decoder **pdec);
+EDGE264_API void edge264_end_access_unit(Edge264Decoder *dec);
 EDGE264_API void edge264_end_sequence(Edge264Decoder *dec);
 EDGE264_API void edge264_end_stream(Edge264Decoder *dec);
 EDGE264_API void edge264_discard_frames(Edge264Decoder *dec);

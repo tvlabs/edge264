@@ -504,20 +504,20 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out) {
 		out->fmt.is_mvc = pic1 >= 0; // 0 for frames preceding the first SSPS
 		int top = out->fmt.crop_offsets[0];
 		int left = out->fmt.crop_offsets[3];
-		int offY = top * out->fmt.stride_Y + (left << (out->fmt.bit_depth > 8));
+		int offY = top * out->fmt.stride_luma + (left << (out->fmt.bit_depth > 8));
 		int topC = top >> (out->fmt.chroma_format_idc == 1);
 		int leftC = left >> (out->fmt.chroma_format_idc < 3);
-		int offC = dec->plane_size_Y + topC * out->fmt.stride_C + (leftC << (out->fmt.bit_depth > 8));
+		int offC = dec->plane_size_Y + topC * out->fmt.stride_chroma + (leftC << (out->fmt.bit_depth > 8));
 		if (pic0 >= 0) {
 			out->samples[0] = dec->samples_buffers[pic0] + offY;
 			out->samples[1] = dec->samples_buffers[pic0] + offC;
-			out->samples[2] = dec->samples_buffers[pic0] + offC + (out->fmt.stride_C >> 1);
+			out->samples[2] = dec->samples_buffers[pic0] + offC + (out->fmt.stride_chroma >> 1);
 			out->alloc_ref = dec->alloc_refs[pic0];
 		}
 		if (pic1 >= 0) {
 			out->samples_mvc[0] = dec->samples_buffers[pic1] + offY;
 			out->samples_mvc[1] = dec->samples_buffers[pic1] + offC;
-			out->samples_mvc[2] = dec->samples_buffers[pic1] + offC + (out->fmt.stride_C >> 1);
+			out->samples_mvc[2] = dec->samples_buffers[pic1] + offC + (out->fmt.stride_chroma >> 1);
 			out->alloc_ref_mvc = dec->alloc_refs[pic1];
 		}
 		int first = pic0 < 0 || (pic1 >= 0 && (int32_t)(dec->FrameIds[pic1] - dec->FrameIds[pic0]) < 0) ? pic1 : pic0;

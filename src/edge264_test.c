@@ -224,11 +224,11 @@ static int draw_frame()
 	}
 	
 	// upload the image to a texture and render!
-	SDL_UpdateYUVTexture(texture0, NULL, out.samples[0], out.fmt.stride_Y, out.samples[1], out.fmt.stride_C, out.samples[2], out.fmt.stride_C);
+	SDL_UpdateYUVTexture(texture0, NULL, out.samples[0], out.fmt.stride_luma, out.samples[1], out.fmt.stride_chroma, out.samples[2], out.fmt.stride_chroma);
 	SDL_RenderClear(renderer);
 	SDL_RenderCopy(renderer, texture0, NULL, NULL);
 	if (mvc_display) {
-		SDL_UpdateYUVTexture(texture1, NULL, out.samples_mvc[0], out.fmt.stride_Y, out.samples_mvc[1], out.fmt.stride_C, out.samples_mvc[2], out.fmt.stride_C);
+		SDL_UpdateYUVTexture(texture1, NULL, out.samples_mvc[0], out.fmt.stride_luma, out.samples_mvc[1], out.fmt.stride_chroma, out.samples_mvc[2], out.fmt.stride_chroma);
 		SDL_RenderCopy(renderer, texture1, NULL, NULL);
 	}
 	SDL_RenderPresent(renderer);
@@ -270,7 +270,7 @@ static int check_frame()
 		for (int row = 0; row < pic_height_in_mbs; row += 1) {
 			for (int col = 0; col < pic_width_in_mbs; col += 1) {
 				for (int iYCbCr = 0; iYCbCr < 3; iYCbCr++) {
-					int stride = (iYCbCr == 0) ? out.fmt.stride_Y : out.fmt.stride_C;
+					int stride = (iYCbCr == 0) ? out.fmt.stride_luma : out.fmt.stride_chroma;
 					int sh_width = iYCbCr > 0 ? shiftX : 0;
 					int sh_height = iYCbCr > 0 ? shiftY : 0;
 					const uint8_t *p = (view ? out.samples_mvc : out.samples)[iYCbCr];

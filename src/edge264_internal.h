@@ -634,7 +634,7 @@ static inline uint32_t hash_frame(uint32_t crc, const Edge264Frame *frame) {
 		for (int iYCbCr = 0; iYCbCr < 3; iYCbCr++) {
 			int row = frame->fmt.width >> (iYCbCr > 0 && frame->fmt.chroma_format_idc < 3) << (frame->fmt.bit_depth > 8);
 			int height = frame->fmt.height >> (iYCbCr > 0 && frame->fmt.chroma_format_idc < 2);
-			int stride = iYCbCr == 0 ? frame->fmt.stride_Y : frame->fmt.stride_C;
+			int stride = iYCbCr == 0 ? frame->fmt.stride_luma : frame->fmt.stride_chroma;
 			for (int y = 0; y < height; y++) {
 				const uint8_t *p = planes[iYCbCr] + y * stride;
 				// alignment is stable across systems since samples buffer is 16-byte aligned

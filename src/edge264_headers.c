@@ -72,7 +72,7 @@ static int alloc_frame(Edge264Decoder *dec, int id, const Edge264Format *format)
 			m[j] = unavail_mb;
 		dec->mb_buffers[id] = m + 1;
 	}
-	size_t size = dec->plane_size_Y + dec->plane_size_C + (format->stride_C + 16 & -16);
+	size_t size = dec->plane_size_Y + dec->plane_size_C + (format->stride_chroma + 16 & -16);
 	if (dec->set.alloc_cb != edge264_internal_alloc && dec->samples_buffers[id] != NULL) { // only possible if we waited for a worker during this call
 		dec->set.free_cb(dec->set.alloc_ctx, dec->samples_buffers[id], dec->alloc_refs[id]);
 		dec->samples_buffers[id] = NULL;
@@ -326,8 +326,8 @@ static void recover_frame(Edge264Decoder *dec, int currPic) {
 	c.t.pic_width_in_mbs = sps->pic_width_in_mbs;
 	c.t.pic_height_in_mbs = sps->pic_height_in_mbs;
 	c.t.frame_flip_bit = dec->frame_flip_bits >> currPic & 1;
-	c.t.stride[0] = dec->format.stride_Y;
-	c.t.stride[1] = c.t.stride[2] = dec->format.stride_C;
+	c.t.stride[0] = dec->format.stride_luma;
+	c.t.stride[1] = c.t.stride[2] = dec->format.stride_chroma;
 	c.t.FrameId = dec->FrameIds[currPic];
 	c.t.plane_size_Y = dec->plane_size_Y;
 	c.t.plane_size_C = dec->plane_size_C;
@@ -1221,8 +1221,8 @@ static void initialize_task(Edge264Decoder *dec, Edge264SeqParameterSet *sps, Ed
 	t->pic_width_in_mbs = sps->pic_width_in_mbs;
 	t->pic_height_in_mbs = sps->pic_height_in_mbs;
 	t->frame_flip_bit = dec->frame_flip_bits >> currPic & 1;
-	t->stride[0] = dec->format.stride_Y;
-	t->stride[1] = t->stride[2] = dec->format.stride_C;
+	t->stride[0] = dec->format.stride_luma;
+	t->stride[1] = t->stride[2] = dec->format.stride_chroma;
 	t->FrameId = dec->FrameIds[currPic];
 	t->plane_size_Y = dec->plane_size_Y;
 	t->plane_size_C = dec->plane_size_C;
@@ -2301,13 +2301,13 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 	int PicSizeInMbs = sps.pic_width_in_mbs * sps.pic_height_in_mbs;
 	sps.fmt.width = sps.pic_width_in_mbs << 4;
 	sps.fmt.height = sps.pic_height_in_mbs << 4;
-	sps.fmt.stride_Y = sps.fmt.width << (sps.fmt.bit_depth > 8);
-	if ((sps.fmt.stride_Y & 2047) == 0) // add an offset to stride if it is a multiple of 2048
-		sps.fmt.stride_Y += 16 << (sps.fmt.bit_depth > 8);
+	sps.fmt.stride_luma = sps.fmt.width << (sps.fmt.bit_depth > 8);
+	if ((sps.fmt.stride_luma & 2047) == 0) // add an offset to stride if it is a multiple of 2048
+		sps.fmt.stride_luma += 16 << (sps.fmt.bit_depth > 8);
 	if (sps.fmt.chroma_format_idc > 0) {
-		sps.fmt.stride_C = sps.fmt.width << (sps.fmt.chroma_format_idc == 3) << (sps.BitDepth_C > 8);
-		if ((sps.fmt.stride_C & 4095) == 0) // add an offset to stride if it is a multiple of 4096
-			sps.fmt.stride_C += 8 << (sps.fmt.chroma_format_idc == 3) << (sps.BitDepth_C > 8);
+		sps.fmt.stride_chroma = sps.fmt.width << (sps.fmt.chroma_format_idc == 3) << (sps.BitDepth_C > 8);
+		if ((sps.fmt.stride_chroma & 4095) == 0) // add an offset to stride if it is a multiple of 4096
+			sps.fmt.stride_chroma += 8 << (sps.fmt.chroma_format_idc == 3) << (sps.BitDepth_C > 8);
 	}
 	if (movemask(set8(profile_idc) == ((u8x16){44, 86, 100, 110, 122, 244})) &&
 		(constraint_set_flags & 1 << 4)) {
@@ -2438,8 +2438,8 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 			other->max_num_reorder_frames = sps.max_num_reorder_frames;
 			other->max_dec_frame_buffering = sps.max_dec_frame_buffering;
 			dec->base_views = UINT64_MAX;
-			dec->plane_size_Y = format.stride_Y * sps.pic_height_in_mbs * 16;
-			dec->plane_size_C = format.stride_C * sps.pic_height_in_mbs * (format.chroma_format_idc == 1 ? 8 : 16);
+			dec->plane_size_Y = format.stride_luma * sps.pic_height_in_mbs * 16;
+			dec->plane_size_C = format.stride_chroma * sps.pic_height_in_mbs * (format.chroma_format_idc == 1 ? 8 : 16);
 			dec->frame_flip_bits = 0;
 			for (int i = 0; i < 64; i++) {
 				if (dec->samples_buffers[i] != NULL)

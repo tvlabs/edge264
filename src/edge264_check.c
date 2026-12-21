@@ -479,7 +479,7 @@ static int check_frame(const char *name, const Edge264Frame *out, const uint8_t 
 			return -1;
 		}
 		for (int iYCbCr = 0; iYCbCr < 3; iYCbCr++) {
-			int stride = (iYCbCr == 0) ? out->fmt.stride_Y : out->fmt.stride_C;
+			int stride = (iYCbCr == 0) ? out->fmt.stride_luma : out->fmt.stride_chroma;
 			int w = (iYCbCr == 0 ? out->fmt.width : out->fmt.width >> shiftX) << depth;
 			int h = iYCbCr == 0 ? out->fmt.height : out->fmt.height >> shiftY;
 			const uint8_t *p = (view ? out->samples_mvc : out->samples)[iYCbCr];

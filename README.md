@@ -187,11 +187,11 @@ int main(int argc, char *argv[]) {
 		}
 		while (!edge264_get_frame(dec, &frm)) {
 			for (int y = 0; y < frm.fmt.height; y++)
-				write(1, frm.samples[0] + y * frm.fmt.stride_Y, frm.fmt.width);
+				write(1, frm.samples[0] + y * frm.fmt.stride_luma, frm.fmt.width);
 			for (int y = 0; y < frm.fmt.height / 2; y++)
-				write(1, frm.samples[1] + y * frm.fmt.stride_C, frm.fmt.width / 2);
+				write(1, frm.samples[1] + y * frm.fmt.stride_chroma, frm.fmt.width / 2);
 			for (int y = 0; y < frm.fmt.height / 2; y++)
-				write(1, frm.samples[2] + y * frm.fmt.stride_C, frm.fmt.width / 2);
+				write(1, frm.samples[2] + y * frm.fmt.stride_chroma, frm.fmt.width / 2);
 		}
 	} while (res >= 0 && res < EDGE264_BADPARAM); // skip unsupported or invalid NALs
 	edge264_close(&dec);
@@ -239,14 +239,14 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > typedef struct Edge264Format {
 > 	uint8_t chroma_format_idc; // 1 (4:2:0)
 > 	uint8_t bit_depth; // 8
-> 	uint16_t width; // luma, after cropping
+> 	uint16_t width; // in pixels, after cropping
 > 	uint16_t height;
-> 	uint16_t stride_Y; // in bytes
-> 	uint16_t stride_C;
-> 	uint16_t crop_offsets[4]; // {top,right,bottom,left}, useful to derive the original frame with 16x16 macroblocks
+> 	uint16_t stride_luma; // in bytes, for samples[0]
+> 	uint16_t stride_chroma; // samples[1] and samples[2]
+> 	uint16_t crop_offsets[4]; // {top,right,bottom,left}, to derive the uncropped frame
 > 	uint8_t reorder_depth; // frames held for reordering
-> 	uint8_t max_frame_buffers; // 1..64, most buffers (one per view) allocated at once if getting frames after each access unit
-> 	uint8_t is_mvc; // 1 with two views
+> 	uint8_t max_frame_buffers; // 1..64, guaranteed if app gets a frame after each access unit
+> 	uint8_t is_mvc;
 > 	uint8_t reserved[11]; // 0
 > } Edge264Format;
 > 
@@ -257,7 +257,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > 
 > typedef struct Edge264Settings {
 > 	Edge264LogCb log_cb; // receives one YAML block per NAL/SEI/macroblock
-> 	                     // called from main thread except for slice timings and macroblocks in multithreading
+> 	                     // called from main thread except slice timings and macroblocks in multithreading
 > 	void *log_ctx;
 > 	Edge264NalCb nal_cb; // gives back each NAL consumed, maybe from a worker thread (NULL: NALs are copied for workers)
 > 	void *nal_ctx;
@@ -265,10 +265,10 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > 	Edge264FreeCb free_cb; // called on main thread to give back a samples buffer
 > 	void *alloc_ctx;
 > 	uint32_t flags; // EDGE264_SET_* flags
-> 	uint8_t n_threads; // 0: auto, 1: decode on calling thread, 2..16: decode on worker threads
-> 	uint8_t max_level; // hard limit on memory (e.g. 31=480p, 32=720p, 42=1080p, 52=4K, 0=no limit)
-> 	uint8_t min_reorder_depth; // 0..16, frames held for reordering at least
-> 	uint8_t log_verbosity; // 0: none, 1: 1 line per NAL, 2: + SEI, 3: + full NAL, 4: + macroblocks
+> 	uint8_t n_threads; // 0: auto, 1: decode on calling thread, 2..16: on worker threads
+> 	uint8_t max_level; // memory limit, e.g. 31: 480p, 32: 720p, 42: 1080p, 52: 4K, 0: no limit
+> 	uint8_t log_verbosity; // 0: none, 1: NAL results, 2: +SEI, 3: +NAL headers, 4: +macroblocks
+> 	int8_t min_reorder_depth; // 0..16, lower bound on reorder latency, 0: n_threads, -1: no bound
 > 	uint8_t reserved[32]; // 0
 > } Edge264Settings;
 > ```
@@ -318,14 +318,14 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > #define EDGE264_FRM_TOPFIELDFIRST (1 << 7) // with INTERLACED, the top field comes first
 > 
 > typedef struct Edge264Frame {
-> 	int64_t display_order; // always increasing except when flagged OUTOFORDER, lower half is PicOrderCnt
+> 	uint32_t frame_flags; // EDGE264_FRM_* flags
+> 	uint32_t decode_order; // increasing with decode_nal calls
+> 	int64_t display_order; // increasing with get_frame except when flagged OUTOFORDER
 > 	const uint8_t *samples[3]; // Y/Cb/Cr planes
-> 	const uint8_t *samples_mvc[3]; // second view
-> 	void *frame_ref; // from the frame's first accepted slice
-> 	void *alloc_ref; // set by alloc_cb for samples
-> 	void *alloc_ref_mvc; // second view
-> 	uint32_t decode_order; // always increasing in decoding order
-> 	uint32_t frame_flags; // EDGE264_FRM_* bits
+> 	const uint8_t *samples_mvc[3]; // second view when fmt.is_mvc is set
+> 	void *frame_ref; // decode_nal arg from the frame's first accepted slice
+> 	void *alloc_ref; // returned by alloc_cb for samples
+> 	void *alloc_ref_mvc;
 > 	Edge264Format fmt;
 > 	uint8_t reserved[32]; // 0
 > } Edge264Frame;

@@ -309,6 +309,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 
 > ```c
 > #define EDGE264_FRM_CONCEALED (1 << 0) // some macroblocks were concealed, or a view was missing
+> #define EDGE264_FRM_BADREFERENCE (1 << 1) // a reference list held a missing frame or a CONCEALED frame
 > #define EDGE264_FRM_OUTOFORDER (1 << 2) // output after a frame with a higher display_order
 > #define EDGE264_FRM_HASISLICE (1 << 3)
 > #define EDGE264_FRM_HASPSLICE (1 << 4)
@@ -408,9 +409,6 @@ Be aware that since it is a solo project, pull requests are reviewed on a best-e
 | While all max_num_ref_frames are long-term, a ref_pic_list_modification that references all of them |  |  |
 | An IDR picture with POC>0 |  |  |
 | A picture with mmco=5 decoded after a picture with greater POC (8.2.1) |  |  |
-| A P/B frame with zero references before or received with a gap in frame_num equal to max_ref_frames |  |  |
-| A P/B frame referencing a non-existing/erroneous ref |  |  |
-| A B frame with colPic set to a non-existing frame |  |  |
 | A current frame mmco'ed to long-term while all max_num_ref_frames are already long-term |  |  |
 | A mmco marking a non-existing picture to long-term |  |  |
 | All combinations of IntraNxNPredMode with A/B/C/D unavailability with asserts for out-of-bounds reads |  |  |

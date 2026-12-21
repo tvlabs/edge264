@@ -2,7 +2,7 @@
 # Derived from FFmpeg's 3D/AVC_codec_in_m2ts_not_recognized sample (from edge264-mvc). Frames
 # are sized from the subset SPS when there is no SPS. One 1x18 picture of 18 single-mb P slices
 # without references (the base view is absent for inter-view prediction).
-# Expected: every slice is rejected with EBADMSG since it has no reference, so no frame is output.
+# Expected: one gray frame, with a missing reference and a concealed base view.
 
 # templates (not encoded by gen_avc.py)
 - !template &p1

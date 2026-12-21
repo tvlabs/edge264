@@ -60,6 +60,7 @@ extern "C" {
 #define EDGE264_SET_NONALCOPY (1 << 0) // NALs are valid until end of sequence, don't copy them when nal_cb==NULL
 
 #define EDGE264_FRM_CONCEALED (1 << 0) // some macroblocks were concealed, or a view was missing
+#define EDGE264_FRM_BADREFERENCE (1 << 1) // a reference list held a missing frame or a CONCEALED frame
 #define EDGE264_FRM_OUTOFORDER (1 << 2) // output after a frame with a higher display_order
 #define EDGE264_FRM_HASISLICE (1 << 3)
 #define EDGE264_FRM_HASPSLICE (1 << 4)

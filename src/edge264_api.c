@@ -527,6 +527,7 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out) {
 		out->frame_ref = dec->frame_refs[first];
 		out->decode_order = dec->FrameIds[first];
 		out->frame_flags = (dec->erroneous_frames & views ? EDGE264_FRM_CONCEALED : 0) |
+			(dec->bad_reference_frames & views ? EDGE264_FRM_BADREFERENCE : 0) |
 			(lowest_poc < dec->last_output_poc ? EDGE264_FRM_OUTOFORDER : 0) |
 			(dec->slice_type_frames[0] & views ? EDGE264_FRM_HASPSLICE : 0) |
 			(dec->slice_type_frames[1] & views ? EDGE264_FRM_HASBSLICE : 0) |

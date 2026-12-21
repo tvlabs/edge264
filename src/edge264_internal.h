@@ -389,6 +389,7 @@ typedef struct {
 	int8_t is_mmco5_frame; // applied by end_access_unit to all views
 	int8_t inter_view_ref; // 0..1, inter_view_flag of the base view
 	int8_t local_mmco5Pic; // slot of the current view rebased by the mmco5 of the frame being ended, or -1
+	int8_t local_missing_refs; // 0..1, an active reference of the current slice was missing and replaced
 	int8_t spare_frame; // allocated slot kept for the absent view of the current frame, or -1
 	uint8_t pic_parameter_set_id; // of the last view entered, for detecting new access units
 	int32_t idr_pic_id; // of the last view entered, for detecting new access units
@@ -502,6 +503,7 @@ typedef struct Edge264Decoder {
 	uint64_t to_get_frames; // bitfield for frames that have not been returned by get_frame yet
 	uint64_t output_frames; // bitfield for frames that have been bumped for output and not returned by get_frame yet
 	uint64_t erroneous_frames; // bitfield for frames with concealed macroblocks or inferred from a frame_num gap
+	uint64_t bad_reference_frames; // bitfield for frames with a missing or erroneous reference in their active lists
 	uint64_t slice_type_frames[3]; // [slice_type], bitfields for frames with at least one slice of each type
 	int64_t last_output_poc; // highest POC returned by get_frame, frames below it are output with EDGE264_FRM_OUTOFORDER
 	void *frame_refs[64]; // values of frame_ref for the first slice of each frame, shared by both views
@@ -1355,7 +1357,7 @@ static const int8_t shz_mask[48] = {
 	static i8x16 shr128(i8x16 a, unsigned i) {assert(i < 16); i8x16 r; for (int k = 0; k < 16 - i; k++) r[k] = a[k + i]; return r;}
 	static i8x16 shlc128(i8x16 a, unsigned i) {assert(i < 16); i8x16 r; for (int k = 0; k < 16; k++) r[k] = a[maxs(k - i, 0)]; return r;}
 	static i8x16 shrc128(i8x16 a, unsigned i) {assert(i < 16); i8x16 r; for (int k = 0; k < 16; k++) r[k] = a[mins(k + i, 15)]; return r;}
-	static i8x16 shlv128(i8x16 a, unsigned i) {assert(i < 16); i8x16 r; for (int k = 0; k < 16; k++) r[k] = (k >= i) ? a[k - i] : 0; return r;}
+	static i8x16 shlv128(i8x16 a, unsigned i) {assert(i <= 16); i8x16 r; for (int k = 0; k < 16; k++) r[k] = (k >= i) ? a[k - i] : 0; return r;}
 	static i8x16 shrv128(i8x16 a, unsigned i) {assert(i < 16); i8x16 r; for (int k = 0; k < 16; k++) r[k] = (k + i < 16) ? a[k + i] : 0; return r;}
 	static i8x16 shrd128(i8x16 l, i8x16 h, unsigned i) {assert(i <= 16); i8x16 r; for (int k = 0; k < 16; k++) r[k] = (i + k < 16) ? l[i + k] : h[i + k - 16]; return r;}
 	static i8x16 shrz128(i8x16 a, unsigned i) {assert(i < 16); i8x16 r; for (int k = 0; k < 16; k++) r[k] = k + i < 16 ? a[k + i] : 0; return r;}

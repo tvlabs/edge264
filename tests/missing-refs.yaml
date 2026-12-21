@@ -1,0 +1,238 @@
+--- # P/B slices without any existing reference, after a loss or when starting on a non-IDR picture
+# Frames are 1x2 macroblocks, intra ones with luma above 128 and inter ones copying a reference,
+# so that luma 128 shows a gray reference, and other values a copy of a stored frame.
+# Each scenario ends with an end of sequence, so that the next one starts without references.
+# Expected: no NAL is rejected except the SP slice of R7. A frame is written with its POC and the
+# frame it shows (gray, or the POC of an intra frame), ! for BADREFERENCE and * for CONCEALED, with
+# a slash between both views. No frame has 128 in R2, R6, R7, R8 and R10.
+
+
+
+# templates (not encoded by gen_avc.py)
+- !template &sps
+  nal_ref_idc: 3
+  nal_unit_type: 7 # Sequence parameter set
+  profile_idc: 100 # High
+  constraint_set_flags: [0,0,0,0,0,0]
+  level_idc: 1.0
+  chroma_format_idc: 1 # 4:2:0
+  bit_depth: {luma: 8, chroma: 8}
+  qpprime_y_zero_transform_bypass_flag: 0
+  log2_max_frame_num: 4
+  pic_order_cnt_type: 0
+  log2_max_pic_order_cnt_lsb: 6
+  max_num_ref_frames: 1
+  gaps_in_frame_num_value_allowed_flag: 0
+  pic_size_in_mbs: {width: 1, height: 2}
+  frame_mbs_only_flag: 1
+  direct_8x8_inference_flag: 0
+  vui_parameters: # smallest DPB, holding either the current picture or one reference
+    overscan_appropriate_flag: -1
+    pic_struct_present_flag: 0
+    motion_vectors_over_pic_boundaries_flag: 1
+    log2_max_mv_length_horizontal: 15
+    log2_max_mv_length_vertical: 15
+    max_num_reorder_frames: 0
+    max_dec_frame_buffering: 1
+
+- !template &ssps
+  <<: *sps
+  nal_unit_type: 15 # Subset sequence parameter set
+  profile_idc: 128 # Stereo High
+  view_ids: [0,1]
+  num_anchor_refs: {l0: 1, l1: 0}
+  anchor_refs: {l0: [0], l1: []}
+  num_non_anchor_refs: {l0: 0, l1: 0}
+  level_values_signalled:
+  - idc: 1.0
+    operation_points: [{temporal_id: 0, target_views: [0,1], num_views: 2}]
+
+- !template &pps
+  nal_ref_idc: 3
+  nal_unit_type: 8 # Picture parameter set
+  pic_parameter_set_id: 0
+  entropy_coding_mode_flag: 0 # CAVLC
+  bottom_field_pic_order_in_frame_present_flag: 0
+  num_slice_groups: 1
+  num_ref_idx_default_active: {l0: 1, l1: 1}
+  weighted_pred_flag: 0 # average
+  weighted_bipred_idc: 0 # average
+  pic_init_qp: 26
+  chroma_qp_index_offset: 0
+  deblocking_filter_control_present_flag: 0
+  constrained_intra_pred_flag: 0
+  redundant_pic_cnt_present_flag: 0
+
+- !template &idr
+  nal_ref_idc: 1
+  nal_unit_type: 5 # Coded slice of an IDR picture
+  first_mb_in_slice: 0
+  slice_type: 2 # I
+  pic_parameter_set_id: 0
+  frame_num: {bits: 4, absolute: 0}
+  idr_pic_id: 0
+  pic_order_cnt: {type: 0, bits: 6, absolute: 0}
+  no_output_of_prior_pics_flag: 0
+  long_term_reference_flag: 0
+  slice_qp_delta: 0
+  macroblocks_cavlc:
+  - &bright {mb_type: 3, intra_chroma_pred_mode: 0, mb_qp_delta: 0, coeffLevels: [{nC: 0, c: [16,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}]}
+  - &i4x4 {mb_type: 0, rem_intra4x4_pred_modes: [-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1], intra_chroma_pred_mode: 0, coded_block_pattern: 0}
+
+- !template &i # I slice of a non-IDR picture
+  nal_ref_idc: 1
+  nal_unit_type: 1 # Coded slice of a non-IDR picture
+  first_mb_in_slice: 0
+  slice_type: 2 # I
+  pic_parameter_set_id: 0
+  slice_qp_delta: 0
+  macroblocks_cavlc: [*bright, *i4x4]
+
+- !template &p
+  <<: *i
+  slice_type: 0 # P
+  num_ref_idx_active: {override_flag: 0, l0: 1}
+  macroblocks_cavlc: [{mb_skip_run: 2}]
+
+- !template &b # one macroblock from each list
+  <<: *i
+  nal_ref_idc: 0
+  slice_type: 1 # B
+  direct_spatial_mv_pred_flag: 1
+  num_ref_idx_active: {override_flag: 0, l0: 1, l1: 1}
+  macroblocks_cavlc:
+  - &b_l0 {mb_skip_run: 0, mb_type: 1, ref_idx: {}, mvds: [[0,0]], coded_block_pattern: 0}
+  - &b_l1 {mb_skip_run: 0, mb_type: 2, ref_idx: {}, mvds: [[0,0]], coded_block_pattern: 0}
+
+- !template &prefix # not used for inter-view prediction
+  nal_ref_idc: 1
+  nal_unit_type: 14 # Prefix NAL unit
+  svc_extension_flag: 0
+  non_idr_flag: 1
+  priority_id: 0
+  view_id: 0
+  temporal_id: 0
+  anchor_pic_flag: 0
+  inter_view_flag: 0
+
+- !template &idr1_p # P slice of a non-base IDR view, with only the inter-view reference
+  <<: *idr
+  nal_unit_type: 20 # Coded slice extension
+  svc_extension_flag: 0
+  non_idr_flag: 0
+  priority_id: 0
+  view_id: 1
+  temporal_id: 0
+  anchor_pic_flag: 1
+  inter_view_flag: 0
+  slice_type: 0 # P
+  pic_parameter_set_id: 1
+  num_ref_idx_active: {override_flag: 0, l0: 1}
+  macroblocks_cavlc: [{mb_skip_run: 2}]
+
+- !template &b1 # non-base view
+  <<: *b
+  nal_unit_type: 20 # Coded slice extension
+  svc_extension_flag: 0
+  non_idr_flag: 1
+  priority_id: 0
+  view_id: 1
+  temporal_id: 0
+  anchor_pic_flag: 0
+  inter_view_flag: 0
+  pic_parameter_set_id: 1
+
+
+
+# R1: start on a B picture, whose lists exclude the non-existing frames of the frame_num gap,
+# then a B picture in temporal direct mode, with a non-existing colPic
+# Expected output: 4:gray! 6:gray!
+- {<<: *sps}
+- {<<: *pps}
+- {<<: *b, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+- {<<: *b, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 6}, direct_spatial_mv_pred_flag: 0, macroblocks_cavlc: [{mb_skip_run: 2}]}
+- {nal_ref_idc: 0, nal_unit_type: 10}
+
+# R2: B picture after losing max_num_ref_frames references
+# Expected output: 0:0 4:0!
+- {<<: *idr}
+- {<<: *b, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+- {nal_ref_idc: 0, nal_unit_type: 10}
+
+# R3: start on a P then a B picture with frame_num 0, thus without a gap
+# Expected output: 2:gray! 4:gray, 2:gray!
+- {<<: *p, frame_num: {bits: 4, absolute: 0}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+- {<<: *p, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+- {nal_ref_idc: 0, nal_unit_type: 10}
+- {<<: *b, frame_num: {bits: 4, absolute: 0}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+- {nal_ref_idc: 0, nal_unit_type: 10}
+
+# R4: start on a picture with an I slice, then a P or B slice (reference and non-reference) with
+# and without a gap
+# Expected output: 2:2! with a gray bottom macroblock, for each picture
+- {<<: *i, frame_num: {bits: 4, absolute: 0}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}, macroblocks_cavlc: [*bright]}
+- {<<: *p, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 0}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}, macroblocks_cavlc: [{mb_skip_run: 1}]}
+- {nal_ref_idc: 0, nal_unit_type: 10}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 0}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}, macroblocks_cavlc: [*bright]}
+- {<<: *b, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 0}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}, macroblocks_cavlc: [*b_l1]}
+- {nal_ref_idc: 0, nal_unit_type: 10}
+- {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}, macroblocks_cavlc: [*bright]}
+- {<<: *b, first_mb_in_slice: 1, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}, macroblocks_cavlc: [*b_l0]}
+- {nal_ref_idc: 0, nal_unit_type: 10}
+
+# R5: start on a P picture with frame_num above 0
+# Expected output: 4:gray! 6:gray
+- {<<: *p, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+- {<<: *p, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 0, bits: 6, absolute: 6}}
+- {nal_ref_idc: 0, nal_unit_type: 10}
+
+# R6: P picture after losing max_num_ref_frames references
+# Expected output: 0:0 6:0! 8:0
+- {<<: *idr}
+- {<<: *p, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 6}}
+- {<<: *p, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 0, bits: 6, absolute: 8}}
+- {nal_ref_idc: 0, nal_unit_type: 10}
+
+# R7: P picture after an unsupported reference picture (SP slice, NOTSUP)
+# Expected output: 0:0 4:0!
+- {<<: *idr}
+- {<<: *i, slice_type: 3, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}, macroblocks_cavlc: []}
+- {<<: *p, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+- {nal_ref_idc: 0, nal_unit_type: 10}
+
+# R8: P picture after a frame missing its second slice, which is flagged for one frame only
+# Expected output: 0:0* 2:0! 4:0
+- {<<: *idr, macroblocks_cavlc: [*bright]}
+- {<<: *p, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+- {<<: *p, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+- {nal_ref_idc: 0, nal_unit_type: 11}
+
+# R9: IDR access unit missing its base view, at the start of a 3D stream
+# Expected output: 0:gray/gray!* 0:0/0
+- {<<: *sps}
+- {<<: *ssps}
+- {<<: *pps}
+- {<<: *pps, pic_parameter_set_id: 1}
+- {<<: *idr1_p, idr_pic_id: 1}
+- {nal_ref_idc: 0, nal_unit_type: 9, primary_pic_type: 0} # otherwise both views would be paired
+- {<<: *idr}
+- {<<: *idr1_p}
+- {nal_ref_idc: 0, nal_unit_type: 10}
+
+# R10: the same after another access unit, where the last non-base view is used instead
+# Expected output: 0:0/0 0:0/0!*
+- {<<: *idr}
+- {<<: *idr1_p}
+- {<<: *idr1_p, idr_pic_id: 1}
+- {nal_ref_idc: 0, nal_unit_type: 10}
+
+# R11: start on a B access unit, where the base view is not available for inter-view prediction,
+# with and without a gap
+# Expected output: 4:gray/gray! 4:gray/gray!
+- {<<: *prefix, nal_ref_idc: 0}
+- {<<: *b, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+- {<<: *b1, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+- {nal_ref_idc: 0, nal_unit_type: 10}
+- {<<: *prefix, nal_ref_idc: 0}
+- {<<: *b, frame_num: {bits: 4, absolute: 0}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+- {<<: *b1, frame_num: {bits: 4, absolute: 0}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}

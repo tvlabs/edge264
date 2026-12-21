@@ -600,6 +600,7 @@ static void insert_missing_view(Edge264Decoder *dec, int view_id) {
 	int flip = src >= 0 ? dec->frame_flip_bits >> src & 1 : 0;
 	dec->frame_flip_bits = (dec->frame_flip_bits & ~(1ull << pic)) | (uint64_t)flip << pic;
 	dec->erroneous_frames |= 1ull << pic;
+	dec->bad_reference_frames &= ~(1ull << pic);
 	for (int i = 0; i < 3; i++)
 		dec->slice_type_frames[i] &= ~(1ull << pic);
 	dec->to_get_frames |= 1ull << pic;
@@ -879,7 +880,7 @@ static void compute_poc(Edge264Decoder *dec, Edge264SeqParameterSet *sps, Edge26
  *
  * Both initialisation and parsing of ref_pic_list_modification are fit into a
  * single function to foster compactness and maintenance. Performance is not
- * crucial here. Returns the number of references in the initial lists.
+ * crucial here. Returns 0 if there is no frame to fill the lists with.
  */
 static int parse_ref_pic_list_modification(Edge264Decoder *dec, Edge264SeqParameterSet *sps, Edge264Task *t, Edge264AccessUnit *au)
 {
@@ -976,6 +977,13 @@ static int parse_ref_pic_list_modification(Edge264Decoder *dec, Edge264SeqParame
 		size++;
 	}
 	
+	// without references, use any non-existing frame (excluded above) or reference preceding an IDR
+	uint64_t stored = (au->next_short_term_frames | au->next_long_term_frames) & side;
+	if (size == 0 && stored != 0) {
+		t->RefPicList[0][0] = t->RefPicList[1][0] = __builtin_ctzll(stored);
+		au->local_missing_refs = size = 1;
+	}
+	
 	i8x16 fallback = set8(t->RefPicList[0][0]); // closest reference
 	// parse the ref_pic_list_modification() header
 	for (int l = 0; l <= t->slice_type; l++) {
@@ -990,24 +998,29 @@ static int parse_ref_pic_list_modification(Edge264Decoder *dec, Edge264SeqParame
 				log_dec(dec, "[\"%s\",%+d],",
 					modification_of_pic_nums_idc < 2 ? "sref" : modification_of_pic_nums_idc == 2 ? "lref" : "view",
 					modification_of_pic_nums_idc % 4 == 0 ? -num - 1 : num + (modification_of_pic_nums_idc != 2));
-				int pic = dec->nal_unit_type == 20 ? au->currPic[0] : -1; // inter-view ref for idc 4 and 5, -1 (fallback) on empty masks of base views
+				int pic = modification_of_pic_nums_idc >= 4 ? au->currPic[0] : -1; // inter-view ref for idc 4 and 5, -1 (fallback) if missing
 				if (modification_of_pic_nums_idc < 2) {
 					picNumLX = (modification_of_pic_nums_idc == 0) ? picNumLX - (num + 1) : picNumLX + (num + 1);
 					unsigned MaskFrameNum = (1 << sps->log2_max_frame_num) - 1;
 					// iterate on short-term and non-existing frames
 					for (uint64_t r = au->next_short_term_frames & side; r; r &= r - 1) {
-						pic = __builtin_ctzll(r);
-						if ((((pic == au->local_mmco5Pic ? 0 : dec->FrameNums[pic]) ^ picNumLX) & MaskFrameNum) == 0)
+						int i = __builtin_ctzll(r);
+						if ((((i == au->local_mmco5Pic ? 0 : dec->FrameNums[i]) ^ picNumLX) & MaskFrameNum) == 0) {
+							pic = i;
 							break;
+						}
 					}
 				} else if (modification_of_pic_nums_idc == 2) {
 					// iterate on long-term frames only
 					for (uint64_t r = au->next_long_term_frames & ~au->next_short_term_frames & side; r; r &= r - 1) {
-						pic = __builtin_ctzll(r);
-						if (au->next_LongTermFrameIdx[pic] == num)
+						int i = __builtin_ctzll(r);
+						if (au->next_LongTermFrameIdx[i] == num) {
+							pic = i;
 							break;
+						}
 					}
 				}
+				au->local_missing_refs |= pic < 0;
 				int buf = pic;
 				int cIdx = refIdx;
 				do {
@@ -1020,9 +1033,14 @@ static int parse_ref_pic_list_modification(Edge264Decoder *dec, Edge264SeqParame
 		}
 	}
 	
-	// conceal missing references so that inter prediction never reads from slot -1
-	for (int i = 0; i < 4; i++)
-		t->RefPicList_v[i] = ifelse_msb(t->RefPicList_v[i], fallback, t->RefPicList_v[i]);
+	// conceal missing references so that inter prediction never reads from slot -1, then remove inactive ones
+	int num0 = t->pps.num_ref_idx_active[0];
+	int num1 = t->slice_type == 1 ? t->pps.num_ref_idx_active[1] : 0;
+	au->local_missing_refs |= t->RefPicList[0][num0 - 1] < 0 || (num1 > 0 && t->RefPicList[1][num1 - 1] < 0);
+	t->RefPicList_v[0] = ifelse_msb(t->RefPicList_v[0], fallback, t->RefPicList_v[0]) | shlv128(set8(-1), mins(num0, 16));
+	t->RefPicList_v[1] = ifelse_msb(t->RefPicList_v[1], fallback, t->RefPicList_v[1]) | shlv128(set8(-1), maxs(num0 - 16, 0));
+	t->RefPicList_v[2] = ifelse_msb(t->RefPicList_v[2], fallback, t->RefPicList_v[2]) | shlv128(set8(-1), mins(num1, 16));
+	t->RefPicList_v[3] = ifelse_msb(t->RefPicList_v[3], fallback, t->RefPicList_v[3]) | shlv128(set8(-1), maxs(num1 - 16, 0));
 	
 	#if VARIANT == LOGS
 		for (int lx = 0; lx <= t->slice_type; lx++) {
@@ -1270,6 +1288,11 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 	memcpy(&au, &dec->au, sizeof(au));
 	au.view_id = dec->nal_unit_type == 20;
 	au.is_curr_ref[au.view_id] = dec->nal_ref_idc != 0;
+	au.local_mmco5Pic = -1;
+	au.local_missing_refs = 0;
+	au.idr_pic_id = -1;
+	au.pic_order_cnt_lsb = au.delta_pic_order_cnt_bottom = au.delta_pic_order_cnt0 = au.delta_pic_order_cnt1 = 0;
+	au.local_gap_pics = au.local_gap_unrefs = 0;
 	Edge264SeqParameterSet *sps = &dec->sps[au.view_id];
 	
 	// find and reserve an empty task to fill
@@ -1320,14 +1343,12 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 	t->MbaffFrameFlag = sps->mb_adaptive_frame_field_flag & ~t->field_pic_flag;
 	
 	// idr_pic_id is used to detect new frames in streams of IDRs
-	au.idr_pic_id = -1;
 	if (dec->IdrPicFlag) {
 		au.idr_pic_id = get_ue32(&dec->gb, 65535);
 		log_dec(dec, "  idr_pic_id: %u\n", au.idr_pic_id);
 	}
 	
 	// parse the raw POC fields first, since they also detect new access units
-	au.pic_order_cnt_lsb = au.delta_pic_order_cnt_bottom = au.delta_pic_order_cnt0 = au.delta_pic_order_cnt1 = 0;
 	if (sps->pic_order_cnt_type == 0) {
 		au.pic_order_cnt_lsb = get_uv(&dec->gb, sps->log2_max_pic_order_cnt_lsb);
 		if (t->pps.bottom_field_pic_order_in_frame_present_flag && !t->field_pic_flag)
@@ -1390,7 +1411,6 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 	au.currPic[au.view_id] = pic;
 	
 	// infer end of access unit
-	au.local_mmco5Pic = -1;
 	if (dec->au.currPic[au.view_id] >= 0 ? pic != dec->au.currPic[au.view_id] : dec->au.currPic[au.view_id ^ 1] >= 0 && au.local_TopFieldOrderCnt != dec->FieldOrderCnt[dec->au.currPic[au.view_id ^ 1]][0]) {
 		if (dec->au.is_mmco5_frame) { // keeps only the references of its own frame (both sides cover all slots)
 			au.local_TopFieldOrderCnt += 1ll << 32;
@@ -1421,7 +1441,6 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 		au.inter_view_ref &= dec->inter_view_flag;
 	
 	// on a frame_num gap, reserve non-existing frames
-	au.local_gap_pics = au.local_gap_unrefs = 0;
 	int not_enough_slots = __builtin_expect(gap > 0, 0) && reserve_gap_frames(dec, sps, &au, gap);
 	
 	// P/B slices
@@ -1479,8 +1498,7 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 	
 	// last checks before committing
 	if ((dec->gb.oob && (dec->nal_text = "out-of-bounds value")) ||
-		(pic == dec->au.currPic[au.view_id] && dec->next_deblock_addr[pic] == INT_MAX && (dec->nal_text = "frame already complete")) ||
-		(no_refs && !not_enough_slots && (dec->nal_text = "no reference frame")))
+		(pic == dec->au.currPic[au.view_id] && dec->next_deblock_addr[pic] == INT_MAX && (dec->nal_text = "frame already complete")))
 		return print_header(dec, EDGE264_BADSTREAM);
 	if (not_enough_slots) { // drop references now, then wait for get_frame to consume and return frame slots
 		if (dec->au.currPic[au.view_id] >= 0 ? pic != dec->au.currPic[au.view_id] : au.currPic[au.view_id ^ 1] != dec->au.currPic[au.view_id ^ 1])
@@ -1495,6 +1513,24 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 	for (uint64_t o = new_pics; o; o &= o - 1) {
 		if ((ret = alloc_frame(dec, __builtin_ctzll(o), &dec->format)))
 			return print_header(dec, ret);
+	}
+	if (no_refs) { // predict from a gray frame, in a free slot only used by this slice
+		uint64_t avail = side & ~unavail_frames(dec) & ~depended_frames(dec) & ~new_pics;
+		if (avail == 0)
+			return EDGE264_FULL;
+		int gray = __builtin_ctzll(avail);
+		if ((ret = alloc_frame(dec, gray, &dec->format)))
+			return print_header(dec, ret);
+		memset(dec->samples_buffers[gray], 128, dec->plane_size_Y + dec->plane_size_C);
+		int mbs = (sps->pic_width_in_mbs + 1) * sps->pic_height_in_mbs - 1;
+		for (int j = 0; j < mbs; j++)
+			dec->mb_buffers[gray][j] = unavail_mb;
+		dec->frame_flip_bits &= ~(1ull << gray);
+		dec->next_deblock_addr[gray] = INT_MAX;
+		dec->FieldOrderCnt[gray][0] = au.local_TopFieldOrderCnt;
+		dec->FieldOrderCnt[gray][1] = au.local_BottomFieldOrderCnt;
+		t->RefPicList_v[0] = t->RefPicList_v[1] = t->RefPicList_v[2] = t->RefPicList_v[3] = set8(gray);
+		au.local_missing_refs = 1;
 	}
 	if (dec->set.n_threads > 1 && dec->set.nal_cb == NULL && (dec->set.flags & EDGE264_SET_NONALCOPY) == 0) {
 		size_t size = dec->gb.end - dec->nal_buf;
@@ -1532,6 +1568,7 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 		}
 		dec->FrameNums[pic] = au.local_FrameNum;
 		dec->erroneous_frames &= ~bit;
+		dec->bad_reference_frames &= ~bit;
 		for (int i = 0; i < 3; i++)
 			dec->slice_type_frames[i] &= ~bit;
 		dec->frame_flip_bits ^= bit;
@@ -1560,6 +1597,8 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 	dec->busy_tasks |= 1 << task_id;
 	dec->pending_tasks |= 1 << task_id;
 	dec->task_dependencies[task_id] = refs_to_mask(t);
+	if (au.local_missing_refs || dec->task_dependencies[task_id] & dec->erroneous_frames)
+		dec->bad_reference_frames |= 1ull << pic;
 	// FIXME check against dependencies on non-reference slots
 	dec->ready_tasks |= ((dec->task_dependencies[task_id] & ~ready_frames(dec)) == 0) << task_id;
 	dec->taskPics[task_id] = pic;

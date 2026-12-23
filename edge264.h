@@ -75,20 +75,22 @@ typedef struct Edge264Decoder Edge264Decoder;
 typedef struct Edge264Format {
 	uint8_t chroma_format_idc; // 1 (4:2:0)
 	uint8_t bit_depth; // 8
+	uint8_t reorder_depth; // decoded frames are delayed by this before output
+	uint8_t max_frame_buffers; // 1..64, guaranteed if app gets 1+ frame after each access unit
 	uint16_t width; // in pixels, after cropping
 	uint16_t height;
 	uint16_t stride_luma; // in bytes, for samples[0]
 	uint16_t stride_chroma; // samples[1] and samples[2]
-	uint16_t crop_offsets[4]; // {top,right,bottom,left}, to derive the uncropped frame
-	uint8_t reorder_depth; // frames held for reordering
-	uint8_t max_frame_buffers; // 1..64, guaranteed if app gets a frame after each access unit
 	uint32_t flags; // EDGE264_FMT_* flags
-	uint8_t reserved[8]; // 0
+	uint16_t crop_offsets[4]; // {top,right,bottom,left}, to derive the uncropped frame
+	uint32_t alloc_size; // in bytes, for each buffer requested to alloc_cb
+	uint8_t reserved[20]; // 0
 } Edge264Format;
 
 typedef void (*Edge264LogCb)(void *log_ctx, const char *str);
 typedef void (*Edge264NalCb)(void *nal_ctx, void *nal_ref, int ret);
-typedef void *(*Edge264AllocCb)(void *alloc_ctx, size_t size, size_t align, const Edge264Format *format, void **alloc_ref);
+typedef void (*Edge264FormatCb)(void *format_ctx, const Edge264Format *format);
+typedef void *(*Edge264AllocCb)(void *alloc_ctx, size_t size, size_t align, void **alloc_ref);
 typedef void (*Edge264FreeCb)(void *alloc_ctx, void *ptr, void *alloc_ref);
 
 typedef struct Edge264Settings {
@@ -97,6 +99,8 @@ typedef struct Edge264Settings {
 	void *log_ctx;
 	Edge264NalCb nal_cb; // gives back each NAL consumed, maybe from a worker thread (NULL: NALs are copied for workers)
 	void *nal_ctx;
+	Edge264FormatCb format_cb; // called on main thread when the format changes, before allocating frames with it
+	void *format_ctx;
 	Edge264AllocCb alloc_cb; // called on main thread to request a samples buffer for each frame (NULL: internal)
 	Edge264FreeCb free_cb; // called on main thread to give back a samples buffer
 	void *alloc_ctx;
@@ -125,13 +129,13 @@ EDGE264_API unsigned edge264_version(void);
 EDGE264_API const char *edge264_version_string(void);
 EDGE264_API size_t edge264_find_start_code(const uint8_t *buf, size_t size, int four_byte);
 EDGE264_API int edge264_open(Edge264Decoder **pdec, const Edge264Settings *s);
-EDGE264_API void edge264_close(Edge264Decoder **pdec);
+EDGE264_API int edge264_decode_nal(Edge264Decoder *dec, const uint8_t *buf, size_t size, void *nal_ref, void *frame_ref);
+EDGE264_API int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out);
+EDGE264_API void edge264_discard_frames(Edge264Decoder *dec);
 EDGE264_API void edge264_end_access_unit(Edge264Decoder *dec);
 EDGE264_API void edge264_end_sequence(Edge264Decoder *dec);
 EDGE264_API void edge264_end_stream(Edge264Decoder *dec);
-EDGE264_API void edge264_discard_frames(Edge264Decoder *dec);
-EDGE264_API int edge264_decode_nal(Edge264Decoder *dec, const uint8_t *buf, size_t size, void *nal_ref, void *frame_ref);
-EDGE264_API int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out);
+EDGE264_API void edge264_close(Edge264Decoder **pdec);
 
 #ifdef __cplusplus
 }

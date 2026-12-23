@@ -240,20 +240,22 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > typedef struct Edge264Format {
 > 	uint8_t chroma_format_idc; // 1 (4:2:0)
 > 	uint8_t bit_depth; // 8
+> 	uint8_t reorder_depth; // size of the frames reorder buffer
+> 	uint8_t max_frame_buffers; // 1..64, guaranteed if app gets 1+ frame after each access unit
 > 	uint16_t width; // in pixels, after cropping
 > 	uint16_t height;
 > 	uint16_t stride_luma; // in bytes, for samples[0]
 > 	uint16_t stride_chroma; // samples[1] and samples[2]
-> 	uint16_t crop_offsets[4]; // {top,right,bottom,left}, to derive the uncropped frame
-> 	uint8_t reorder_depth; // frames held for reordering
-> 	uint8_t max_frame_buffers; // 1..64, guaranteed if app gets a frame after each access unit
 > 	uint32_t flags; // EDGE264_FMT_* flags
-> 	uint8_t reserved[8]; // 0
+> 	uint16_t crop_offsets[4]; // {top,right,bottom,left}, to derive the uncropped frame
+> 	uint32_t alloc_size; // in bytes, for each buffer requested to alloc_cb
+> 	uint8_t reserved[20]; // 0
 > } Edge264Format;
 > 
 > typedef void (*Edge264LogCb)(void *log_ctx, const char *str);
 > typedef void (*Edge264NalCb)(void *nal_ctx, void *nal_ref, int ret);
-> typedef void *(*Edge264AllocCb)(void *alloc_ctx, size_t size, size_t align, const Edge264Format *format, void **alloc_ref);
+> typedef void (*Edge264FormatCb)(void *format_ctx, const Edge264Format *format);
+> typedef void *(*Edge264AllocCb)(void *alloc_ctx, size_t size, size_t align, void **alloc_ref);
 > typedef void (*Edge264FreeCb)(void *alloc_ctx, void *ptr, void *alloc_ref);
 > 
 > typedef struct Edge264Settings {
@@ -262,6 +264,8 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > 	void *log_ctx;
 > 	Edge264NalCb nal_cb; // gives back each NAL consumed, maybe from a worker thread (NULL: NALs are copied for workers)
 > 	void *nal_ctx;
+> 	Edge264FormatCb format_cb; // called on main thread when the format changes, before allocating frames with it
+> 	void *format_ctx;
 > 	Edge264AllocCb alloc_cb; // called on main thread to request a samples buffer for each frame (NULL: internal)
 > 	Edge264FreeCb free_cb; // called on main thread to give back a samples buffer
 > 	void *alloc_ctx;
@@ -276,7 +280,8 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 
 > Callbacks:
 > * `nal_cb` gives back each NAL consumed (i.e. when `edge264_decode_nal` returns less than `EDGE264_FULL`), with the result of its decoding in `ret`. With worker threads it may be called from any of them and out of order.
-> * `alloc_cb` returns a buffer of `size` bytes aligned on `align` bytes (no initialization needed), or NULL on failure. `format` describes the frame it is for, and is only valid during the call. The value it stores in `*alloc_ref` (NULL by default) is given back in `Edge264Frame` and to `free_cb`.
+> * `format_cb` forwards the new frame format whenever it changes after parsing a SPS or Subset SPS. `EDGE264_DRAINFORMAT` may precede it if the new format is incompatible with previously stored frames. `format` is only valid during the call.
+> * `alloc_cb` returns a buffer of `size` bytes (always the `alloc_size` of the last format) aligned on `align` bytes (always 16), without initialization needed, or NULL on failure. The value it stores in `*alloc_ref` (NULL by default) is given back in `Edge264Frame` and to `free_cb`.
 > * `free_cb` is called once for each buffer, by the first `edge264_decode_nal` or `edge264_get_frame` after it is no longer used by the decoder nor lent, or by `edge264_close`. To keep a frame longer without copying it, hold its buffer with a reference count of your own.
 
 <code>int <b>edge264_decode_nal</b>(dec, buf, size, nal_ref, frame_ref)</code>

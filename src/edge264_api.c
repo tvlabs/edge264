@@ -78,7 +78,7 @@ size_t edge264_find_start_code(
 
 
 
-void *edge264_internal_alloc(void *alloc_ctx, size_t size, size_t align, const Edge264Format *format, void **alloc_ref) {
+void *edge264_internal_alloc(void *alloc_ctx, size_t size, size_t align, void **alloc_ref) {
 	void *ptr = aligned_alloc(align, size);
 	if (ptr != NULL)
 		memset(ptr, 128, size);

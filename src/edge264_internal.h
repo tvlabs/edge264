@@ -198,7 +198,7 @@ static Edge264Macroblock unavail_mb = {
  * trailing_bits are detected.
  */
 typedef struct {
-	Edge264Format fmt; // reorder_depth, max_frame_buffers and flags stay 0 as they depend on both views
+	Edge264Format fmt; // reorder_depth, max_frame_buffers, flags and alloc_size stay 0 as they are computed at commit
 	uint8_t ChromaArrayType; // 0..3
 	uint16_t pic_width_in_mbs; // 1..1023
 	uint16_t pic_height_in_mbs; // 1..1055
@@ -1584,7 +1584,7 @@ static noinline void parse_slice_data_cavlc(Edge264Context *ctx);
 static noinline void parse_slice_data_cabac(Edge264Context *ctx);
 
 // edge264_api.c
-void *edge264_internal_alloc(void *alloc_ctx, size_t size, size_t align, const Edge264Format *format, void **alloc_ref);
+void *edge264_internal_alloc(void *alloc_ctx, size_t size, size_t align, void **alloc_ref);
 void edge264_internal_free(void *alloc_ctx, void *ptr, void *alloc_ref);
 
 // edge264_headers.c

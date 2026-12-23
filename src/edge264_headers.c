@@ -59,10 +59,9 @@ static void bump_prior_frames(Edge264Decoder *dec) {
 /**
  * Allocates the buffers of an unused slot. Macroblocks are kept with the slot,
  * as are samples from the internal pool, while alloc_cb gives new samples each
- * time. Inter prediction may read (and ignore) a row of Cb and Cr plus 8 bytes
- * after the samples, and P/B macroblocks read one before the first.
+ * time. P/B macroblocks read one before the first.
  */
-static int alloc_frame(Edge264Decoder *dec, int id, const Edge264Format *format) {
+static int alloc_frame(Edge264Decoder *dec, int id) {
 	if (dec->mb_buffers[id] == NULL) {
 		int mbs = (dec->sps[0].pic_width_in_mbs + 1) * dec->sps[0].pic_height_in_mbs;
 		Edge264Macroblock *m = aligned_alloc(16, sizeof(*m) * mbs);
@@ -72,14 +71,13 @@ static int alloc_frame(Edge264Decoder *dec, int id, const Edge264Format *format)
 			m[j] = unavail_mb;
 		dec->mb_buffers[id] = m + 1;
 	}
-	size_t size = dec->plane_size_Y + dec->plane_size_C + (format->stride_chroma + 16 & -16);
 	if (dec->set.alloc_cb != edge264_internal_alloc && dec->samples_buffers[id] != NULL) { // only possible if we waited for a worker during this call
 		dec->set.free_cb(dec->set.alloc_ctx, dec->samples_buffers[id], dec->alloc_refs[id]);
 		dec->samples_buffers[id] = NULL;
 	}
 	if (dec->samples_buffers[id] == NULL) {
 		dec->alloc_refs[id] = NULL;
-		dec->samples_buffers[id] = dec->set.alloc_cb(dec->set.alloc_ctx, size, 16, format, &dec->alloc_refs[id]);
+		dec->samples_buffers[id] = dec->set.alloc_cb(dec->set.alloc_ctx, dec->format.alloc_size, 16, &dec->alloc_refs[id]);
 	}
 	return dec->samples_buffers[id] != NULL ? 0 : EDGE264_NOMEM;
 }
@@ -1509,7 +1507,7 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 	}
 	uint64_t new_pics = (1ull << pic | au.local_gap_pics | (uint64_t)(au.spare_frame >= 0) << (au.spare_frame & 63)) & ~unavail_frames(dec);
 	for (uint64_t o = new_pics; o; o &= o - 1) {
-		if ((ret = alloc_frame(dec, __builtin_ctzll(o), &dec->format)))
+		if ((ret = alloc_frame(dec, __builtin_ctzll(o))))
 			return print_header(dec, ret);
 	}
 	if (no_refs) { // predict from a gray frame, in a free slot only used by this slice
@@ -1517,7 +1515,7 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 		if (avail == 0)
 			return EDGE264_FULL;
 		int gray = __builtin_ctzll(avail);
-		if ((ret = alloc_frame(dec, gray, &dec->format)))
+		if ((ret = alloc_frame(dec, gray)))
 			return print_header(dec, ret);
 		memset(dec->samples_buffers[gray], 128, dec->plane_size_Y + dec->plane_size_C);
 		int mbs = (sps->pic_width_in_mbs + 1) * sps->pic_height_in_mbs - 1;
@@ -2388,6 +2386,7 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 	}
 	
 	// check if the SPS can be committed
+	// FIXME accumulation of AI fixes, needs reviewing
 	if ((dec->gb.oob && (dec->nal_text = "out-of-bounds value")) ||
 		((unsigned)(bytes_to_end(&dec->gb) + 2) > 2 && (dec->nal_text = "wrong NAL size")))
 		ret = EDGE264_BADSTREAM;
@@ -2419,14 +2418,6 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 		format.max_frame_buffers = maxs(sps.max_num_ref_frames, 1) + format.reorder_depth + 2;
 		if (format.flags & EDGE264_FMT_MVC)
 			format.max_frame_buffers += (new_format ? 1 : clip3(1, cap, other->max_num_ref_frames)) + format.reorder_depth + 2;
-		int spare_frame = -1;
-		if (to_3d && !ends_sequence && dec->au.currPic[0] >= 0) { // open AU with 1 frame already
-			if ((ret = alloc_frame(dec, 32, &format)))
-				return print_header(dec, ret);
-			spare_frame = 32;
-		}
-		
-		// nothing can fail below
 		if (ends_sequence)
 			end_sequence(dec);
 		if (new_format) {
@@ -2447,13 +2438,6 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 				dec->mb_buffers[i] = NULL;
 			}
 		}
-		if (view && dec->base_views == UINT64_MAX) {
-			dec->au.spare_frame = spare_frame;
-			dec->base_views = UINT32_MAX; // until a SPS changes the format
-			dec->sps[0].max_num_ref_frames = mins(dec->sps[0].max_num_ref_frames, cap);
-			dec->PrevRefFrameNum[1] = dec->PrevRefFrameNum[0]; // the non-base view starts from the state of the base view
-			dec->prevPicOrderCnt[1] = dec->prevPicOrderCnt[0];
-		}
 		if (to_3d || format.max_frame_buffers < dec->format.max_frame_buffers) { // the limit of a view may have decreased
 			for (uint64_t o = ~(unavail_frames(dec) | depended_frames(dec)); o; o &= o - 1) {
 				int i = __builtin_ctzll(o);
@@ -2463,8 +2447,26 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 				}
 			}
 		}
+		format.alloc_size = dec->plane_size_Y + dec->plane_size_C + (format.stride_chroma + 16 & -16); // inter prediction may read (and ignore) a row of Cb and Cr plus 8 bytes after the samples
+		if (memcmp(&dec->format, &format, sizeof(format)) != 0) {
+			dec->format = format;
+			if (dec->set.format_cb != NULL)
+				dec->set.format_cb(dec->set.format_ctx, &format);
+		}
+		if (to_3d && !ends_sequence && dec->au.currPic[0] >= 0) { // open AU with 1 frame already
+			if ((ret = alloc_frame(dec, 32)))
+				return print_header(dec, ret); // only the format was changed
+			dec->au.spare_frame = 32;
+		}
+		
+		// nothing can fail below
+		if (view && dec->base_views == UINT64_MAX) {
+			dec->base_views = UINT32_MAX; // until a SPS changes the format
+			dec->sps[0].max_num_ref_frames = mins(dec->sps[0].max_num_ref_frames, cap);
+			dec->PrevRefFrameNum[1] = dec->PrevRefFrameNum[0]; // the non-base view starts from the state of the base view
+			dec->prevPicOrderCnt[1] = dec->prevPicOrderCnt[0];
+		}
 		dec->sps[view] = sps;
-		dec->format = format;
 		bump_extra_frames(dec, view, 0); // the DPB and reordering limits may have decreased
 	}
 	return print_header(dec, ret);

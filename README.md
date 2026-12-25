@@ -98,6 +98,8 @@ For WebAssembly builds:
 emmake make # add CFLAGS=-mrelaxed-simd to target WASM v3
 ```
 
+The WebAssembly library is currently built with threads, so web pages must be [cross-origin isolated](https://developer.mozilla.org/en-US/docs/Web/API/Window/crossOriginIsolated) to load it. It creates one Web Worker per logical core at startup (add `LIBFLAGS=-sPTHREAD_POOL_SIZE=N` to change it). Worker threads beyond this number, counting all decoders, only start once the main thread returns to its event loop.
+
 You can find lists of targets and options and what they do in the [Makefile](Makefile). To install the library and header, run `make install` (honors `PREFIX`, which defaults to `/usr/local`, and `DESTDIR`).
 
 The `VARIANTS` option allows shipping multiple builds inside a single library file. It is intended for distribution packages that must run efficiently across a wide range of x86 CPUs: the library detects the host ISA level at runtime and dispatches to the fastest available implementation. They are *not* needed for a native single-machine build, where `-march=native` already picks the best code path at compile time. For example:
@@ -234,7 +236,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > * `EDGE264_NOMEM` - the allocation of the context or the creation of worker threads failed
 
 > ```c
-> #define EDGE264_SET_NONALCOPY (1 << 0) // NALs are valid until end of sequence, don't copy them when nal_cb==NULL
+> #define EDGE264_SET_NONALCOPY (1 << 0) // don't copy frame NALs when nal_cb==NULL (they should be valid until their frame is returned)
 > #define EDGE264_FMT_MVC (1 << 0) // two views, given in samples_mvc
 > 
 > typedef struct Edge264Format {
@@ -304,7 +306,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 
 <code>int <b>edge264_get_frame</b>(dec, out)</code>
 
-> Fetch the next frame ready for output. A frame with a lower `display_order` than one output before (a stream deeper than its declared reordering depth) is output late with `EDGE264_FRM_OUTOFORDER`.
+> Fetch the next frame ready for output, waiting for worker threads if they are still decoding it. A frame with a lower `display_order` than one output before (a stream deeper than its declared reordering depth) is output late with `EDGE264_FRM_OUTOFORDER`.
 > * `Edge264Decoder * dec` - initialized decoding context
 > * `Edge264Frame *out` - a structure that will be filled with data for the frame returned. Its planes are lent until the next call on this decoder, and must not be modified since they may be used as reference for other frames.
 
@@ -315,7 +317,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 
 > ```c
 > #define EDGE264_FRM_CONCEALED (1 << 0) // some macroblocks were concealed, or a view was missing
-> #define EDGE264_FRM_BADREFERENCE (1 << 1) // a reference list held a missing frame or a CONCEALED frame
+> #define EDGE264_FRM_MISSINGREF (1 << 1) // a reference list held a missing frame
 > #define EDGE264_FRM_OUTOFORDER (1 << 2) // output after a frame with a higher display_order
 > #define EDGE264_FRM_HASISLICE (1 << 3)
 > #define EDGE264_FRM_HASPSLICE (1 << 4)
@@ -339,7 +341,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 
 <code>void <b>edge264_discard_frames</b>(dec)</code>
 
-> For use when seeking, stop all background processing and discard all stored and pending frames. Parameter sets are kept, so decoding resumes with the next NALs sent.
+> For use when seeking, discard all stored and pending frames, and interrupt all background processing. It returns without waiting for worker threads, so `nal_cb` may still give back some previous slices later. Parameter sets are kept, so decoding resumes with the next NALs sent.
 
 <code>void <b>edge264_end_access_unit</b>(dec)</code>
 

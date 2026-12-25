@@ -1657,7 +1657,7 @@ static void CAFUNC(parse_P_mb)
  * This function loops through the macroblocks of a slice, initialising their
  * data and calling parse_{I/P/B}_mb for each one.
  */
-static noinline void CAFUNC(parse_slice_data)
+static noinline int CAFUNC(parse_slice_data)
 {
 	int end_of_slice_flag = 0;
 	do {
@@ -1673,10 +1673,10 @@ static noinline void CAFUNC(parse_slice_data)
 			}
 		#endif
 		
-		// update flip_bit atomically to signal mb is a priori decoded, otherwise end the slice
+		// update flip_bit atomically to signal mb is a priori decoded, unless another slice did it
 		int prev_recovery_bits = __atomic_exchange_n(&mb->recovery_bits, ctx->t.frame_flip_bit, __ATOMIC_ACQ_REL);
 		if (prev_recovery_bits == ctx->t.frame_flip_bit)
-			break;
+			return EDGE264_BADSTREAM;
 		
 		// set and reset neighbouring pointers depending on their availability
 		int unavail16x16 = (ctx->mbx == 0 ? 9 : 0) | (ctx->mbx == ctx->t.pic_width_in_mbs - 1) << 2 | (ctx->mby == 0 ? 14 : 0);
@@ -1841,12 +1841,16 @@ static noinline void CAFUNC(parse_slice_data)
 			}
 			if (ctx->mby >= ctx->t.pic_height_in_mbs)
 				break;
+			if (__atomic_load_n(&ctx->d->reset_tasks, __ATOMIC_RELAXED))
+				return 0;
 		}
 	} while (CACOND(ctx->mb_skip_run > 0 || ctx->t.gb.msb_cache << 1 || bytes_to_end(&ctx->t.gb) < -1, !end_of_slice_flag));
 	
-	// no current macroblock past this point
-	ctx->samples_mb[0] = ctx->samples_mb[1] = ctx->samples_mb[2] = NULL;
-	ctx->_mbA = ctx->_mbB = ctx->_mbC = ctx->_mbD = ctx->mbCol = ctx->_mb = NULL;
+	// cabac_terminate consumes rbsp_stop_one_bit, and cabac_zero_word implies we can't expect end
+	return CACOND(
+		ctx->t.gb.oob || ctx->mb_skip_run > 0 || ctx->t.gb.msb_cache != (size_t)1 << (SIZE_BIT - 1) || bytes_to_end(&ctx->t.gb) != -1,
+		ctx->t.gb.msb_cache || (ctx->t.gb.lsb_cache & (ctx->t.gb.lsb_cache - 1))) ?
+		EDGE264_BADSTREAM : 0;
 }
 
 #undef CABAC

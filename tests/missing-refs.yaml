@@ -3,8 +3,8 @@
 # so that luma 128 shows a gray reference, and other values a copy of a stored frame.
 # Each scenario ends with an end of sequence, so that the next one starts without references.
 # Expected: no NAL is rejected except the SP slice of R7. A frame is written with its POC and the
-# frame it shows (gray, or the POC of an intra frame), ! for BADREFERENCE and * for CONCEALED, with
-# a slash between both views. No frame has 128 in R2, R6, R7, R8 and R10.
+# frame it shows (gray, or the POC of an intra frame), ! for MISSINGREF and * for CONCEALED, with
+# a slash between both views. No frame has 128 in R8.
 
 
 
@@ -154,7 +154,7 @@
 - {nal_ref_idc: 0, nal_unit_type: 10}
 
 # R2: B picture after losing max_num_ref_frames references
-# Expected output: 0:0 4:0!
+# Expected output: 0:0 4:gray!
 - {<<: *idr}
 - {<<: *b, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
 - {nal_ref_idc: 0, nal_unit_type: 10}
@@ -187,21 +187,21 @@
 - {nal_ref_idc: 0, nal_unit_type: 10}
 
 # R6: P picture after losing max_num_ref_frames references
-# Expected output: 0:0 6:0! 8:0
+# Expected output: 0:0 6:gray! 8:gray
 - {<<: *idr}
 - {<<: *p, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 6}}
 - {<<: *p, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 0, bits: 6, absolute: 8}}
 - {nal_ref_idc: 0, nal_unit_type: 10}
 
 # R7: P picture after an unsupported reference picture (SP slice, NOTSUP)
-# Expected output: 0:0 4:0!
+# Expected output: 0:0 4:gray!
 - {<<: *idr}
 - {<<: *i, slice_type: 3, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}, macroblocks_cavlc: []}
 - {<<: *p, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
 - {nal_ref_idc: 0, nal_unit_type: 10}
 
-# R8: P picture after a frame missing its second slice, which is flagged for one frame only
-# Expected output: 0:0* 2:0! 4:0
+# R8: P picture after a frame missing its second slice, which is not a missing reference
+# Expected output: 0:0* 2:0 4:0
 - {<<: *idr, macroblocks_cavlc: [*bright]}
 - {<<: *p, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
 - {<<: *p, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
@@ -220,7 +220,7 @@
 - {nal_ref_idc: 0, nal_unit_type: 10}
 
 # R10: the same after another access unit, where the last non-base view is used instead
-# Expected output: 0:0/0 0:0/0!*
+# Expected output: 0:0/0 0:gray/0!*
 - {<<: *idr}
 - {<<: *idr1_p}
 - {<<: *idr1_p, idr_pic_id: 1}

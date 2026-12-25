@@ -19,7 +19,7 @@
 # scenario starting a new GOP (IDR or mmco5):
 # S1: 0 0 0 0 0 2 0 4 6 8 10, S2: 0 0 4 8 9 10 14, S3: 0 16 32 0, S4: 0 0 4 10 16 20 22 24 28 0 0 0 2 4,
 # S5: 0 4 6 8 10 0 0 0 0 0 0, S6: 0 4 8
-# Return values are 0 except an EBADMSG for the resent slice in S1.
+# Return values are all 0 (the resent slice in S1 is found invalid while decoding).
 
 # templates (not encoded by gen_avc.py)
 - !template &vui
@@ -160,7 +160,7 @@
 - {<<: *sps}
 - {<<: *pps}
 - {<<: *pps, pic_parameter_set_id: 1, bottom_field_pic_order_in_frame_present_flag: 1}
-# POC 0: SEI, SPS and PPS between slices (joins), then a resent slice of the complete frame (EBADMSG)
+# POC 0: SEI, SPS and PPS between slices (joins), then a resent slice of the complete frame (ignored)
 - {<<: *idr}
 - {nal_ref_idc: 0, nal_unit_type: 6, sei_messages: []}
 - {<<: *sps}

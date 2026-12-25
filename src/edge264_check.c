@@ -48,8 +48,8 @@ static void log_max(void *_, const char *str) {
 		"max-logs: log length (%zd) differs from log_buf size (%zu)\n",
 		strlen(str) + 1, sizeof(((Edge264Decoder *)0)->log_buf));
 }
-static Edge264Decoder *open_decoder(Edge264LogCb log_cb) {
-	Edge264Settings s = {.n_threads = 1, .log_cb = log_cb, .log_verbosity = log_cb ? 3 : 0};
+static Edge264Decoder *open_decoder(Edge264LogCb log_cb, int n_threads) {
+	Edge264Settings s = {.n_threads = n_threads, .log_cb = log_cb, .log_verbosity = log_cb ? 3 : 0};
 	Edge264Decoder *d;
 	return edge264_open(&d, &s) ? NULL : d;
 }
@@ -165,7 +165,7 @@ static void test_page_boundaries() {
 		PASSERT(!mprotect(page, pagesize, PROT_READ), NULL);
 	#endif
 	edge264_find_start_code(page, filesize - 4, 1);
-	Edge264Decoder *d = open_decoder(NULL);
+	Edge264Decoder *d = open_decoder(NULL, 1);
 	ASSERT(d != NULL, "page-boundaries: cannot allocate decoder\n");
 	ASSERT(edge264_decode_nal(d, page, filesize - 4, NULL, NULL) == 0, "page-boundaries: NAL at start of page rejected\n");
 	parse_NALs(d, "page-boundaries", page + pagesize - filesize, page + pagesize, (uint8_t[]){0});
@@ -500,41 +500,16 @@ static int check_frame(const char *name, const Edge264Frame *out, const uint8_t 
 
 
 /**
- * Decodes the file name.264 then ends the stream, appending all results and
- * frames to a CRC, then comparing it with target. Missing files are skipped and counted.
- * With lazy, frames are only taken when the decoder asks for it (EDGE264_FULL or EDGE264_DRAINFORMAT) and at the
- * end, to fill all slots. Otherwise the buffers allocated must never exceed
- * max_frame_buffers.
- * With -k, CRC failures are not fatal.
- * With -y, returned frames are matched against name.yuv/name.1.yuv files.
+ * Decodes a stream then ends it, returning a CRC of all results and frames.
+ * With lazy, frames are only taken when the decoder asks for it (EDGE264_FULL
+ * or EDGE264_DRAINFORMAT) and at the end, to fill all slots. Otherwise the
+ * buffers allocated must never exceed max_frame_buffers.
+ * With ref, returned frames are compared with reference samples.
  */
-static void test(const char *name, Edge264LogCb log_cb, int lazy, uint32_t target) {
-	printf("\e[A\e[K%d " GREEN "PASS" RESET " (%s)\n", count_pass, name);
-	char file_name[strlen(name) + 7];
-	snprintf(file_name, sizeof(file_name), "%s.264", name);
-	uint64_t file_size;
-	uint8_t *m = map_file(file_name, &file_size);
-	if (m == NULL) {
-		count_miss += 1;
-		return;
-	}
-	uint8_t *yuv[2] = {NULL, NULL};
-	uint64_t yuv_size[2] = {0, 0};
-	if (check_yuv) {
-		snprintf(file_name, sizeof(file_name), "%s.yuv", name);
-		yuv[0] = map_file(file_name, &yuv_size[0]);
-		if (yuv[0] != NULL) {
-			snprintf(file_name, sizeof(file_name), "%s.1.yuv", name);
-			yuv[1] = map_file(file_name, &yuv_size[1]);
-		}
-	}
-	const uint8_t *ref[2] = {yuv[0], yuv[1]};
-	const uint8_t *ref_end[2] = {yuv[0] + yuv_size[0], yuv[1] + yuv_size[1]};
-	int yuv_fail = 0;
-	const uint8_t *end = m + file_size;
-	const uint8_t *nal = m + edge264_find_start_code(m, file_size, 0) + 3; // skip the [0]001 delimiter
-
-	Edge264Decoder *d = open_decoder(log_cb);
+static uint32_t decode_stream(const char *name, const uint8_t *buf, size_t buf_size, Edge264LogCb log_cb, int lazy, int n_threads, const uint8_t *ref[2], const uint8_t *ref_end[2], int *yuv_fail) {
+	const uint8_t *end = buf + buf_size;
+	const uint8_t *nal = buf + edge264_find_start_code(buf, buf_size, 0) + 3; // skip the [0]001 delimiter
+	Edge264Decoder *d = open_decoder(log_cb, n_threads);
 	ASSERT(d != NULL, "%s: cannot allocate decoder\n", name);
 	uint32_t crc = 0xffffffff;
 	Edge264Frame out;
@@ -543,7 +518,7 @@ static void test(const char *name, Edge264LogCb log_cb, int lazy, uint32_t targe
 		int full = 1;
 		if (nal < end) {
 			size_t size = edge264_find_start_code(nal, end - nal, 0);
-			int res = edge264_decode_nal(d, nal, size, NULL, (void *)(uintptr_t)(nal - m));
+			int res = edge264_decode_nal(d, nal, size, NULL, (void *)(uintptr_t)(nal - buf));
 			crc = crc32c_u32(crc, res);
 			full = res == EDGE264_FULL || res == EDGE264_DRAINFORMAT;
 			if (res < EDGE264_FULL)
@@ -568,25 +543,64 @@ static void test(const char *name, Edge264LogCb log_cb, int lazy, uint32_t targe
 			crc = crc32c_u32(crc, got);
 			if (got == 0) {
 				crc = hash_frame(crc, &out);
-				if (ref[0] != NULL && !yuv_fail && check_frame(name, &out, ref, ref_end))
-					yuv_fail = 1;
+				if (ref != NULL && ref[0] != NULL && !*yuv_fail && check_frame(name, &out, ref, ref_end))
+					*yuv_fail = 1;
 			}
 		} while (got == 0);
 	}
 	edge264_close(&d);
+	ASSERT(calls != 2000, "%s: not finished after %d calls\n", name, calls);
+	return crc;
+}
+
+
+
+/**
+ * Decodes the file name.264 and compares its CRC with target, then does it again
+ * with 4 threads if multithreading is set (unset for streams with concealment,
+ * which depends on timing). Missing files are skipped and counted.
+ * With -k, CRC failures are not fatal.
+ * With -y, returned frames are matched against name.yuv/name.1.yuv files.
+ */
+static void test(const char *name, Edge264LogCb log_cb, int lazy, int multithreading, uint32_t target) {
+	printf("\e[A\e[K%d " GREEN "PASS" RESET " (%s)\n", count_pass, name);
+	char file_name[strlen(name) + 7];
+	snprintf(file_name, sizeof(file_name), "%s.264", name);
+	uint64_t file_size;
+	uint8_t *m = map_file(file_name, &file_size);
+	if (m == NULL) {
+		count_miss += 1;
+		return;
+	}
+	uint8_t *yuv[2] = {NULL, NULL};
+	uint64_t yuv_size[2] = {0, 0};
+	if (check_yuv) {
+		snprintf(file_name, sizeof(file_name), "%s.yuv", name);
+		yuv[0] = map_file(file_name, &yuv_size[0]);
+		if (yuv[0] != NULL) {
+			snprintf(file_name, sizeof(file_name), "%s.1.yuv", name);
+			yuv[1] = map_file(file_name, &yuv_size[1]);
+		}
+	}
+	const uint8_t *ref[2] = {yuv[0], yuv[1]};
+	const uint8_t *ref_end[2] = {yuv[0] + yuv_size[0], yuv[1] + yuv_size[1]};
+	int yuv_fail = 0;
+	uint32_t crc1 = decode_stream(name, m, file_size, log_cb, lazy, 1, ref, ref_end, &yuv_fail);
+	uint32_t crc4 = multithreading ? decode_stream(name, m, file_size, log_cb, lazy, 4, NULL, NULL, NULL) : crc1;
 	unmap_file(m, file_size);
 	for (int i = 0; i < 2; i++)
 		if (yuv[i] != NULL)
 			unmap_file(yuv[i], yuv_size[i]);
 	
-	ASSERT(calls != 2000, "%s: not finished after %d calls\n", name, calls);
-	if (crc != target)
-		printf("\e[A\e[K" RED "%s: crc %08x, expected %08x" RESET "\n\n", name, crc, target);
+	if (crc1 != target)
+		printf("\e[A\e[K" RED "%s: crc %08x, expected %08x" RESET "\n\n", name, crc1, target);
+	if (crc4 != crc1)
+		printf("\e[A\e[K" RED "%s: crc %08x with 4 threads, expected %08x" RESET "\n\n", name, crc4, crc1);
 	if (!yuv_fail && yuv[0] != NULL && (ref[0] != ref_end[0] || (ref[1] != NULL && ref[1] != ref_end[1]))) {
 		printf("\e[A\e[K" RED "%s: YUV file(s) longer than decoded output" RESET "\n\n", name);
 		yuv_fail = 1;
 	}
-	if (crc != target || yuv_fail) {
+	if (crc1 != target || crc4 != crc1 || yuv_fail) {
 		if (!keep_going)
 			exit(1);
 		count_fail += 1;
@@ -630,188 +644,189 @@ int main(int argc, char *argv[]) {
 	test_nomem();
 	test_intra_decoding();
 	test_inter_decoding();
-	test("tests/supp-nals", NULL, 0, 0x3c394fd7);
-	test("tests/unsupp-nals", NULL, 0, 0x4f60f701);
-	test("tests/max-logs", log_max, 0, 0x1ad92ea3);
-	test("tests/frame-detection", NULL, 0, 0x8cb97818);
-	test("tests/nal-ref-idc-0", NULL, 0, 0x42aa6bc5);
-	test("tests/scaling-lists", NULL, 0, 0xeca2b4b1);
-	test("tests/mvc-mmco5-pairing", NULL, 0, 0x5f7e89df);
-	test("tests/mvc-mmco5-absent-view", NULL, 0, 0x3d16f1c5);
-	test("tests/mvc-baseless-dependent", NULL, 0, 0x351f74d3);
-	test("tests/bumping", NULL, 0, 0xbc03cd53);
-	test("tests/bumping-mvc", NULL, 0, 0xb2903671);
-	test("tests/mvc-upper-slots", NULL, 1, 0x12aaaa68);
-	test("tests/level-violations", NULL, 0, 0x4c74066e);
-	test("tests/mixed-entropy-deblock", NULL, 0, 0x727e5480);
-	test("tests/sei-payloadtype-oob", log_pass, 0, 0x1ad92ea3);
-	test("tests/sei-short-payload", log_pass, 0, 0xaad0d8d6);
-	test("tests/reader-overrun", log_pass, 0, 0xe682579f);
-	test("tests/subset-sps-truncated", log_pass, 0, 0x30b53c2c);
-	test("tests/self-referencing-slice", NULL, 0, 0x34291dd2);
-	test("tests/reflist-view-idc-base", NULL, 0, 0x1eed1e08);
-	test("tests/reflist-missing-lref", NULL, 0, 0x8313266f);
-	test("tests/mmco-zero-max-refs", NULL, 0, 0xef633f95);
-	test("tests/no-refs-P-B-slice", NULL, 0, 0x7a69e6be);
-	test("tests/missing-refs", NULL, 0, 0x4d9fae43);
-	test("tests/mvc-unpaired-livelock", NULL, 0, 0xaecfe111);
-	test("tests/two-view-storage", NULL, 0, 0x75be1c4e);
-	test("tests/mvc-gop16-dpb-cabac", NULL, 0, 0x4dfe9bd9);
-	test("tests/mvc-gop16-dpb-cavlc", NULL, 0, 0x345ed700);
-	test("tests/poc-overflow", NULL, 0, 0x1d8449c9);
-	test("tests/reflist-num-overflow", log_pass, 0, 0xf30cf9df);
-	test("tests/interview-colocated", NULL, 0, 0xc726df68);
-	test("tests/mvc-interview-reflist", NULL, 0, 0xb5d0ee34);
-	test("tests/mvc-same-poc-pairing", NULL, 0, 0x2ab55670);
-	test("tests/long-subset-sps", log_pass, 0, 0xaad0d8d6);
-	test("tests/over-level-dpb", NULL, 0, 0xc1df889a);
-	test("tests/pps-scaling-fallback", NULL, 0, 0xd969425c);
-	test("tests/gap-reference", NULL, 0, 0xd7d8fcfa);
-	test("tests/long-term-overflow", NULL, 0, 0xe24303a7);
-	test("tests/idr-after-long-term", NULL, 0, 0x2a361819);
-	test("tests/poc-half-lsb", NULL, 0, 0xcb02e6c0);
-	test("tests/mvc-display-ordering", NULL, 0, 0xecca81f1);
-	test("tests/mvc-idr-leading", NULL, 0, 0x6b4ae4b5);
-	test("tests/mvc-2d-then-3d", NULL, 0, 0x04c4e856);
-	test("tests/mvc-nonref-dependent", NULL, 0, 0x603855b8);
-	test("tests/mvc-dependent-gap", NULL, 0, 0x6751b525);
-	test("tests/mvc-2d-then-3d-poc1", NULL, 0, 0xd2901f9a);
-	test("tests/mvc-2d-then-3d-poc2", NULL, 0, 0x2d447caa);
-	test("tests/mvc-unpaired-base-eos", NULL, 0, 0xc8aa6923);
-	test("tests/tall-progressive", NULL, 0, 0xf148202d);
-	test("tests/dpb-overflow", NULL, 0, 0x559d1ba5);
-	test("tests/incomplete-frame", NULL, 0, 0x609aef06);
-	test("tests/cabac-orphan", NULL, 0, 0x6760d307);
-	test("tests/mvc-smallres-dpb-stall", NULL, 0, 0xacb0c15c);
-	test("tests/mvc-truncated-dependent", NULL, 0, 0xa0bb09eb);
-	test("tests/mvc-requeue-dependent", NULL, 0, 0x441d1189);
-	test("tests/sei-recovery-point", log_pass, 0, 0xaad0d8d6);
-	test("tests/reflist-poc-distance", NULL, 0, 0x06ba9a5c);
-	test("tests/cavlc-run-before-zeros", NULL, 0, 0x8ecff54b);
-	test("tests/recover-p-slice", NULL, 0, 0x2494f7af);
-	test("tests/recover-p-skip-weights", NULL, 0, 0xe773ff55);
-	test("tests/slice-first-mb-oob", NULL, 0, 0xc83370b6);
-	test("tests/mc-narrow-picture", NULL, 0, 0x1f1ef453);
-	test("tests/mvc-format-change-unpaired", NULL, 0, 0xc73c0a07);
-	test("tests/mvc-subset-sps-size", NULL, 0, 0xd291de43);
-	test("tests/output-queue-full", NULL, 0, 0xc857c788);
-	test("tests/mvc-dpb-full-unpaired", NULL, 0, 0x5cd457dd);
-	test("tests/mvc-orphan-dependents-gate", NULL, 0, 0xe6d4f068);
-	test("tests/mvc-eos-parameter-sets", NULL, 0, 0x02e38c78);
-	test("tests/weighted-denom7", NULL, 0, 0xb5b563f6);
-	test("tests/cavlc8x8-deblock", NULL, 0, 0x822c8339);
-	test("tests/weighted-bipred-reserved", NULL, 0, 0x70c13b6b);
-	test("tests/pps-ids", NULL, 0, 0x34669878);
-	test("conformance/AVCv1/AUD_MW_E", NULL, 0, 0xd6f2ee11);
-	test("conformance/AVCv1/BA1_FT_C", NULL, 0, 0xb26bba41);
-	test("conformance/AVCv1/BA1_Sony_D", NULL, 0, 0xdcf33fe5);
-	test("conformance/AVCv1/BA2_Sony_F", NULL, 0, 0x508ea72a);
-	test("conformance/AVCv1/BA3_SVA_C", NULL, 0, 0xedcc9581);
-	test("conformance/AVCv1/BAMQ1_JVC_C", NULL, 0, 0x3851b75f);
-	test("conformance/AVCv1/BAMQ2_JVC_C", NULL, 0, 0xfb420914);
-	test("conformance/AVCv1/BANM_MW_D", NULL, 0, 0xd5315d11);
-	test("conformance/AVCv1/BASQP1_Sony_C", NULL, 0, 0xe4668013);
-	test("conformance/AVCv1/BA_MW_D", NULL, 0, 0x3b67ce5a);
-	test("conformance/AVCv1/CABA1_SVA_B", NULL, 0, 0x79fcd04d);
-	test("conformance/AVCv1/CABA1_Sony_D", NULL, 0, 0x75deb6d6);
-	test("conformance/AVCv1/CABA2_SVA_B", NULL, 0, 0x40acb02c);
-	test("conformance/AVCv1/CABA2_Sony_E", NULL, 0, 0x0e6251e1);
-	test("conformance/AVCv1/CABA3_SVA_B", NULL, 0, 0x5a3c126d);
-	test("conformance/AVCv1/CABA3_Sony_C", NULL, 0, 0xcf0b4f17);
-	test("conformance/AVCv1/CABA3_TOSHIBA_E", NULL, 0, 0x6e213c11);
-	test("conformance/AVCv1/CABACI3_Sony_B", NULL, 0, 0xae3893be);
-	test("conformance/AVCv1/CABAST3_Sony_E", NULL, 0, 0x339c1e10);
-	test("conformance/AVCv1/CABASTBR3_Sony_B", NULL, 0, 0x69a48d34);
-	test("conformance/AVCv1/CACQP3_Sony_D", NULL, 0, 0x517b8b80);
-	test("conformance/AVCv1/CANL1_SVA_B", NULL, 0, 0x9ecba2b3);
-	test("conformance/AVCv1/CANL1_Sony_E", NULL, 0, 0x73e10894);
-	test("conformance/AVCv1/CANL1_TOSHIBA_G", NULL, 0, 0xeb6e2e80);
-	test("conformance/AVCv1/CANL2_SVA_B", NULL, 0, 0xf9c0e397);
-	test("conformance/AVCv1/CANL2_Sony_E", NULL, 0, 0x8b67f45b);
-	test("conformance/AVCv1/CANL3_SVA_B", NULL, 0, 0xb7a7bcd9);
-	test("conformance/AVCv1/CANL3_Sony_C", NULL, 0, 0xe2090f0f);
-	test("conformance/AVCv1/CANL4_SVA_B", NULL, 0, 0x2e2aa6b1);
-	test("conformance/AVCv1/CAPCM1_Sand_E", NULL, 0, 0x2c3e540f);
-	test("conformance/AVCv1/CAPCMNL1_Sand_E", NULL, 0, 0x97477108);
-	test("conformance/AVCv1/CAPM3_Sony_D", NULL, 0, 0x3d9a9b16);
-	test("conformance/AVCv1/CAQP1_Sony_B", NULL, 0, 0x46e4aa5f);
-	test("conformance/AVCv1/CAWP1_TOSHIBA_E", NULL, 0, 0x1828b6d4);
-	test("conformance/AVCv1/CAWP5_TOSHIBA_E", NULL, 0, 0xe3578beb);
-	test("conformance/AVCv1/CI1_FT_B", NULL, 0, 0x39c4be8b);
-	test("conformance/AVCv1/CI_MW_D", NULL, 0, 0xcf42d08d);
-	test("conformance/AVCv1/CVBS3_Sony_C", NULL, 0, 0x2a4e4f2a);
-	test("conformance/AVCv1/CVFC1_Sony_C", NULL, 0, 0xdfaa5236);
-	test("conformance/AVCv1/CVPCMNL1_SVA_C", NULL, 0, 0x4300c5ec);
-	test("conformance/AVCv1/CVPCMNL2_SVA_C", NULL, 0, 0x763da2a0);
-	test("conformance/AVCv1/CVSE2_Sony_B", NULL, 0, 0x443778d8);
-	test("conformance/AVCv1/CVSE3_Sony_H", NULL, 0, 0xaa16e14d);
-	test("conformance/AVCv1/CVSEFDFT3_Sony_E", NULL, 0, 0x900eda21);
-	test("conformance/AVCv1/CVWP1_TOSHIBA_E", NULL, 0, 0x6aeb49c3);
-	test("conformance/AVCv1/CVWP2_TOSHIBA_E", NULL, 0, 0xa7df22d2);
-	test("conformance/AVCv1/CVWP3_TOSHIBA_E", NULL, 0, 0xff5f9615);
-	test("conformance/AVCv1/CVWP5_TOSHIBA_E", NULL, 0, 0x2e07d6ee);
-	test("conformance/AVCv1/HCBP1_HHI_A", NULL, 0, 0x0a5ac8fc);
-	test("conformance/AVCv1/HCBP2_HHI_A", NULL, 0, 0x11b0be93);
-	test("conformance/AVCv1/HCMP1_HHI_A", NULL, 0, 0x55ec8373);
-	test("conformance/AVCv1/LS_SVA_D", NULL, 0, 0x3f9e0569);
-	test("conformance/AVCv1/MIDR_MW_D", NULL, 0, 0xaac0c522);
-	test("conformance/AVCv1/MPS_MW_A", NULL, 0, 0x84502226);
-	test("conformance/AVCv1/MR1_BT_A", NULL, 0, 0x812382fe);
-	test("conformance/AVCv1/MR1_MW_A", NULL, 0, 0x282f3ae5);
-	test("conformance/AVCv1/MR2_MW_A", NULL, 0, 0x38f3e2e2);
-	test("conformance/AVCv1/MR2_TANDBERG_E", NULL, 0, 0x748c3ec5);
-	test("conformance/AVCv1/MR3_TANDBERG_B", NULL, 0, 0x3bbfb76e);
-	test("conformance/AVCv1/MR4_TANDBERG_C", NULL, 0, 0x31ea03eb);
-	test("conformance/AVCv1/MR5_TANDBERG_C", NULL, 0, 0x6b02dcbc);
-	test("conformance/AVCv1/MV1_BRCM_D", NULL, 0, 0x55c9f95c);
-	test("conformance/AVCv1/NL1_Sony_D", NULL, 0, 0xb69a222f);
-	test("conformance/AVCv1/NL2_Sony_H", NULL, 0, 0xec6c1e26);
-	test("conformance/AVCv1/NL3_SVA_E", NULL, 0, 0x45f9dd1c);
-	test("conformance/AVCv1/NLMQ1_JVC_C", NULL, 0, 0x035cb62f);
-	test("conformance/AVCv1/NLMQ2_JVC_C", NULL, 0, 0xe6dd386a);
-	test("conformance/AVCv1/NRF_MW_E", NULL, 0, 0x6b41927a);
-	test("conformance/AVCv1/SL1_SVA_B", NULL, 0, 0xffe9f83a);
-	test("conformance/AVCv1/SVA_BA1_B", NULL, 0, 0xcade3856);
-	test("conformance/AVCv1/SVA_BA2_D", NULL, 0, 0x1702f98b);
-	test("conformance/AVCv1/SVA_Base_B", NULL, 0, 0xd8ec771c);
-	test("conformance/AVCv1/SVA_CL1_E", NULL, 0, 0xc876afd3);
-	test("conformance/AVCv1/SVA_FM1_E", NULL, 0, 0x36f8d7dd);
-	test("conformance/AVCv1/SVA_NL1_B", NULL, 0, 0xeae73e2c);
-	test("conformance/AVCv1/SVA_NL2_E", NULL, 0, 0x2421f70b);
-	test("conformance/AVCv1/cabac_mot_frm0_full", NULL, 0, 0x890afbca);
-	test("conformance/AVCv1/cavlc_mot_frm0_full_B", NULL, 0, 0x9ec0a4a3);
-	test("conformance/FRExt/FRExt1_Panasonic_D", NULL, 0, 0x0c368865);
-	test("conformance/FRExt/FRExt3_Panasonic_E", NULL, 0, 0xd7cbd9a8);
-	test("conformance/FRExt/FRExt_MMCO4_Sony_B", NULL, 0, 0x1af01f58);
-	test("conformance/FRExt/HCAFR1_HHI_C", NULL, 0, 0x49c5bee3);
-	test("conformance/FRExt/HCAFR2_HHI_A", NULL, 0, 0xa4116802);
-	test("conformance/FRExt/HCAFR3_HHI_A", NULL, 0, 0x4480e7e7);
-	test("conformance/FRExt/HCAFR4_HHI_A", NULL, 0, 0x1cfdacf7);
-	test("conformance/FRExt/HCHP1_HHI_B", NULL, 0, 0xb7635209);
-	test("conformance/FRExt/HCHP2_HHI_A", NULL, 0, 0xfaa80264);
-	test("conformance/FRExt/HPCADQ_BRCM_B", NULL, 0, 0xd8999aa2);
-	test("conformance/FRExt/HPCANL_BRCM_C", NULL, 0, 0x09cacb7d);
-	test("conformance/FRExt/HPCAQ2LQ_BRCM_B", NULL, 0, 0x3c32028f);
-	test("conformance/FRExt/HPCA_BRCM_C", NULL, 0, 0x0a3b96a0);
-	test("conformance/FRExt/HPCVNL_BRCM_A", NULL, 0, 0x5c47280a);
-	test("conformance/FRExt/HPCV_BRCM_A", NULL, 0, 0x09f6c1f7);
-	test("conformance/FRExt/brcm_freh3", NULL, 0, 0xa71d59e0);
-	test("conformance/FRExt/brcm_freh8", NULL, 0, 0x494235b1);
-	test("conformance/FRExt/brcm_freh9", NULL, 0, 0x2d742d2b);
-	test("conformance/FRExt/freh12_b", NULL, 0, 0xce57c798);
-	test("conformance/FRExt/freh1_b", NULL, 0, 0xbcd9255c);
-	test("conformance/FRExt/freh2_b", NULL, 0, 0xfe9cb6ef);
-	test("conformance/MVC/MVCDS-4", NULL, 0, 0xa2f68956);
-	test("conformance/MVC/MVCDS-5", NULL, 0, 0xd84233e3);
-	test("conformance/MVC/MVCDS-6", NULL, 0, 0x6f5578ae);
-	test("conformance/MVC/MVCDS1", NULL, 0, 0xacf8f04d);
-	test("conformance/MVC/MVCDS2", NULL, 0, 0x15ceb4b3);
-	test("conformance/MVC/MVCDS3", NULL, 0, 0xd3b6d013);
-	test("conformance/MVC/MVCRP_1", NULL, 0, 0x7eb9a43b);
-	test("conformance/MVC/MVCRP_2", NULL, 0, 0xb741f7f3);
-	test("conformance/MVC/MVCRP_3", NULL, 0, 0x62ec0420);
-	test("conformance/MVC/MVCRP_4", NULL, 0, 0x6127713b);
-	test("conformance/MVC/MVCSPS-1", NULL, 0, 0xffdc19a5);
+	test("tests/supp-nals", NULL, 0, 1, 0x3c394fd7);
+	test("tests/unsupp-nals", NULL, 0, 1, 0x4f60f701);
+	test("tests/max-logs", log_max, 0, 1, 0x1ad92ea3);
+	test("tests/frame-detection", NULL, 0, 0, 0xd085971c);
+	test("tests/repeated-slices", NULL, 0, 1, 0x7276d552);
+	test("tests/nal-ref-idc-0", NULL, 0, 1, 0x42aa6bc5);
+	test("tests/scaling-lists", NULL, 0, 1, 0xeca2b4b1);
+	test("tests/mvc-mmco5-pairing", NULL, 0, 1, 0x5f7e89df);
+	test("tests/mvc-mmco5-absent-view", NULL, 0, 1, 0xf06e16d9);
+	test("tests/mvc-baseless-dependent", NULL, 0, 1, 0x351f74d3);
+	test("tests/bumping", NULL, 0, 0, 0xbc03cd53);
+	test("tests/bumping-mvc", NULL, 0, 1, 0x94997556);
+	test("tests/mvc-upper-slots", NULL, 1, 1, 0x12aaaa68);
+	test("tests/level-violations", NULL, 0, 1, 0x4c74066e);
+	test("tests/mixed-entropy-deblock", NULL, 0, 1, 0xf4a38279);
+	test("tests/sei-payloadtype-oob", log_pass, 0, 1, 0x1ad92ea3);
+	test("tests/sei-short-payload", log_pass, 0, 1, 0xaad0d8d6);
+	test("tests/reader-overrun", log_pass, 0, 1, 0xe682579f);
+	test("tests/subset-sps-truncated", log_pass, 0, 1, 0x30b53c2c);
+	test("tests/self-referencing-slice", NULL, 0, 1, 0x34291dd2);
+	test("tests/reflist-view-idc-base", NULL, 0, 0, 0x1eed1e08);
+	test("tests/reflist-missing-lref", NULL, 0, 1, 0x8313266f);
+	test("tests/mmco-zero-max-refs", NULL, 0, 1, 0xf2acb6a2);
+	test("tests/no-refs-P-B-slice", NULL, 0, 0, 0x7a69e6be);
+	test("tests/missing-refs", NULL, 0, 0, 0x665a9615);
+	test("tests/mvc-unpaired-livelock", NULL, 0, 1, 0xaecfe111);
+	test("tests/two-view-storage", NULL, 0, 1, 0x75be1c4e);
+	test("tests/mvc-gop16-dpb-cabac", NULL, 0, 1, 0x4dfe9bd9);
+	test("tests/mvc-gop16-dpb-cavlc", NULL, 0, 1, 0x345ed700);
+	test("tests/poc-overflow", NULL, 0, 0, 0x1d489269);
+	test("tests/reflist-num-overflow", log_pass, 0, 1, 0xf30cf9df);
+	test("tests/interview-colocated", NULL, 0, 1, 0xc726df68);
+	test("tests/mvc-interview-reflist", NULL, 0, 1, 0xb5d0ee34);
+	test("tests/mvc-same-poc-pairing", NULL, 0, 1, 0x2ab55670);
+	test("tests/long-subset-sps", log_pass, 0, 1, 0xaad0d8d6);
+	test("tests/over-level-dpb", NULL, 0, 1, 0xc1df889a);
+	test("tests/pps-scaling-fallback", NULL, 0, 1, 0xd969425c);
+	test("tests/gap-reference", NULL, 0, 1, 0xd7d8fcfa);
+	test("tests/long-term-overflow", NULL, 0, 1, 0xe24303a7);
+	test("tests/idr-after-long-term", NULL, 0, 1, 0x2a361819);
+	test("tests/poc-half-lsb", NULL, 0, 1, 0xcb02e6c0);
+	test("tests/mvc-display-ordering", NULL, 0, 1, 0xecca81f1);
+	test("tests/mvc-idr-leading", NULL, 0, 1, 0x6b4ae4b5);
+	test("tests/mvc-2d-then-3d", NULL, 0, 1, 0x04c4e856);
+	test("tests/mvc-nonref-dependent", NULL, 0, 1, 0x603855b8);
+	test("tests/mvc-dependent-gap", NULL, 0, 1, 0x9de98fed);
+	test("tests/mvc-2d-then-3d-poc1", NULL, 0, 1, 0xd2901f9a);
+	test("tests/mvc-2d-then-3d-poc2", NULL, 0, 1, 0x2d447caa);
+	test("tests/mvc-unpaired-base-eos", NULL, 0, 1, 0x405d7f4c);
+	test("tests/tall-progressive", NULL, 0, 1, 0xf148202d);
+	test("tests/dpb-overflow", NULL, 0, 1, 0x559d1ba5);
+	test("tests/incomplete-frame", NULL, 0, 0, 0x609aef06);
+	test("tests/cabac-orphan", NULL, 0, 0, 0x6760d307);
+	test("tests/mvc-smallres-dpb-stall", NULL, 0, 1, 0xacb0c15c);
+	test("tests/mvc-truncated-dependent", NULL, 0, 0, 0xa0bb09eb);
+	test("tests/mvc-requeue-dependent", NULL, 0, 1, 0xb60d2aff);
+	test("tests/sei-recovery-point", log_pass, 0, 1, 0xaad0d8d6);
+	test("tests/reflist-poc-distance", NULL, 0, 1, 0x06ba9a5c);
+	test("tests/cavlc-run-before-zeros", NULL, 0, 0, 0x8ecff54b);
+	test("tests/recover-p-slice", NULL, 0, 1, 0x2494f7af);
+	test("tests/recover-p-skip-weights", NULL, 0, 1, 0xe773ff55);
+	test("tests/slice-first-mb-oob", NULL, 0, 1, 0xc83370b6);
+	test("tests/mc-narrow-picture", NULL, 0, 0, 0xe7e1d984);
+	test("tests/mvc-format-change-unpaired", NULL, 0, 0, 0xc73c0a07);
+	test("tests/mvc-subset-sps-size", NULL, 0, 1, 0xd291de43);
+	test("tests/output-queue-full", NULL, 0, 0, 0x74391c6b);
+	test("tests/mvc-dpb-full-unpaired", NULL, 0, 0, 0xa28fd9ca);
+	test("tests/mvc-orphan-dependents-gate", NULL, 0, 0, 0x48dfd0c6);
+	test("tests/mvc-eos-parameter-sets", NULL, 0, 1, 0x02e38c78);
+	test("tests/weighted-denom7", NULL, 0, 1, 0xb5b563f6);
+	test("tests/cavlc8x8-deblock", NULL, 0, 1, 0x822c8339);
+	test("tests/weighted-bipred-reserved", NULL, 0, 1, 0x70c13b6b);
+	test("tests/pps-ids", NULL, 0, 1, 0x34669878);
+	test("conformance/AVCv1/AUD_MW_E", NULL, 0, 1, 0xd6f2ee11);
+	test("conformance/AVCv1/BA1_FT_C", NULL, 0, 1, 0xb26bba41);
+	test("conformance/AVCv1/BA1_Sony_D", NULL, 0, 1, 0xdcf33fe5);
+	test("conformance/AVCv1/BA2_Sony_F", NULL, 0, 1, 0x508ea72a);
+	test("conformance/AVCv1/BA3_SVA_C", NULL, 0, 1, 0xedcc9581);
+	test("conformance/AVCv1/BAMQ1_JVC_C", NULL, 0, 1, 0x3851b75f);
+	test("conformance/AVCv1/BAMQ2_JVC_C", NULL, 0, 1, 0xfb420914);
+	test("conformance/AVCv1/BANM_MW_D", NULL, 0, 1, 0xd5315d11);
+	test("conformance/AVCv1/BASQP1_Sony_C", NULL, 0, 1, 0xe4668013);
+	test("conformance/AVCv1/BA_MW_D", NULL, 0, 1, 0x3b67ce5a);
+	test("conformance/AVCv1/CABA1_SVA_B", NULL, 0, 1, 0x79fcd04d);
+	test("conformance/AVCv1/CABA1_Sony_D", NULL, 0, 1, 0x75deb6d6);
+	test("conformance/AVCv1/CABA2_SVA_B", NULL, 0, 1, 0x40acb02c);
+	test("conformance/AVCv1/CABA2_Sony_E", NULL, 0, 1, 0x0e6251e1);
+	test("conformance/AVCv1/CABA3_SVA_B", NULL, 0, 1, 0x5a3c126d);
+	test("conformance/AVCv1/CABA3_Sony_C", NULL, 0, 1, 0xcf0b4f17);
+	test("conformance/AVCv1/CABA3_TOSHIBA_E", NULL, 0, 1, 0x6e213c11);
+	test("conformance/AVCv1/CABACI3_Sony_B", NULL, 0, 1, 0xae3893be);
+	test("conformance/AVCv1/CABAST3_Sony_E", NULL, 0, 1, 0x339c1e10);
+	test("conformance/AVCv1/CABASTBR3_Sony_B", NULL, 0, 1, 0x69a48d34);
+	test("conformance/AVCv1/CACQP3_Sony_D", NULL, 0, 1, 0x517b8b80);
+	test("conformance/AVCv1/CANL1_SVA_B", NULL, 0, 1, 0x9ecba2b3);
+	test("conformance/AVCv1/CANL1_Sony_E", NULL, 0, 1, 0x73e10894);
+	test("conformance/AVCv1/CANL1_TOSHIBA_G", NULL, 0, 1, 0xeb6e2e80);
+	test("conformance/AVCv1/CANL2_SVA_B", NULL, 0, 1, 0xf9c0e397);
+	test("conformance/AVCv1/CANL2_Sony_E", NULL, 0, 1, 0x8b67f45b);
+	test("conformance/AVCv1/CANL3_SVA_B", NULL, 0, 1, 0xb7a7bcd9);
+	test("conformance/AVCv1/CANL3_Sony_C", NULL, 0, 1, 0xe2090f0f);
+	test("conformance/AVCv1/CANL4_SVA_B", NULL, 0, 1, 0x2e2aa6b1);
+	test("conformance/AVCv1/CAPCM1_Sand_E", NULL, 0, 1, 0x2c3e540f);
+	test("conformance/AVCv1/CAPCMNL1_Sand_E", NULL, 0, 1, 0x97477108);
+	test("conformance/AVCv1/CAPM3_Sony_D", NULL, 0, 1, 0x3d9a9b16);
+	test("conformance/AVCv1/CAQP1_Sony_B", NULL, 0, 1, 0x46e4aa5f);
+	test("conformance/AVCv1/CAWP1_TOSHIBA_E", NULL, 0, 1, 0x1828b6d4);
+	test("conformance/AVCv1/CAWP5_TOSHIBA_E", NULL, 0, 1, 0xe3578beb);
+	test("conformance/AVCv1/CI1_FT_B", NULL, 0, 1, 0x39c4be8b);
+	test("conformance/AVCv1/CI_MW_D", NULL, 0, 1, 0xcf42d08d);
+	test("conformance/AVCv1/CVBS3_Sony_C", NULL, 0, 1, 0x2a4e4f2a);
+	test("conformance/AVCv1/CVFC1_Sony_C", NULL, 0, 1, 0xdfaa5236);
+	test("conformance/AVCv1/CVPCMNL1_SVA_C", NULL, 0, 1, 0x4300c5ec);
+	test("conformance/AVCv1/CVPCMNL2_SVA_C", NULL, 0, 1, 0x763da2a0);
+	test("conformance/AVCv1/CVSE2_Sony_B", NULL, 0, 1, 0x443778d8);
+	test("conformance/AVCv1/CVSE3_Sony_H", NULL, 0, 1, 0xaa16e14d);
+	test("conformance/AVCv1/CVSEFDFT3_Sony_E", NULL, 0, 1, 0x900eda21);
+	test("conformance/AVCv1/CVWP1_TOSHIBA_E", NULL, 0, 1, 0x6aeb49c3);
+	test("conformance/AVCv1/CVWP2_TOSHIBA_E", NULL, 0, 1, 0xa7df22d2);
+	test("conformance/AVCv1/CVWP3_TOSHIBA_E", NULL, 0, 1, 0xff5f9615);
+	test("conformance/AVCv1/CVWP5_TOSHIBA_E", NULL, 0, 1, 0x2e07d6ee);
+	test("conformance/AVCv1/HCBP1_HHI_A", NULL, 0, 1, 0x0a5ac8fc);
+	test("conformance/AVCv1/HCBP2_HHI_A", NULL, 0, 1, 0x11b0be93);
+	test("conformance/AVCv1/HCMP1_HHI_A", NULL, 0, 1, 0x55ec8373);
+	test("conformance/AVCv1/LS_SVA_D", NULL, 0, 1, 0x3f9e0569);
+	test("conformance/AVCv1/MIDR_MW_D", NULL, 0, 1, 0xaac0c522);
+	test("conformance/AVCv1/MPS_MW_A", NULL, 0, 1, 0x84502226);
+	test("conformance/AVCv1/MR1_BT_A", NULL, 0, 1, 0x812382fe);
+	test("conformance/AVCv1/MR1_MW_A", NULL, 0, 1, 0x282f3ae5);
+	test("conformance/AVCv1/MR2_MW_A", NULL, 0, 1, 0x38f3e2e2);
+	test("conformance/AVCv1/MR2_TANDBERG_E", NULL, 0, 1, 0x748c3ec5);
+	test("conformance/AVCv1/MR3_TANDBERG_B", NULL, 0, 1, 0x5f756de1);
+	test("conformance/AVCv1/MR4_TANDBERG_C", NULL, 0, 1, 0x022223be);
+	test("conformance/AVCv1/MR5_TANDBERG_C", NULL, 0, 1, 0x58cafce9);
+	test("conformance/AVCv1/MV1_BRCM_D", NULL, 0, 1, 0x55c9f95c);
+	test("conformance/AVCv1/NL1_Sony_D", NULL, 0, 1, 0xb69a222f);
+	test("conformance/AVCv1/NL2_Sony_H", NULL, 0, 1, 0xec6c1e26);
+	test("conformance/AVCv1/NL3_SVA_E", NULL, 0, 1, 0x45f9dd1c);
+	test("conformance/AVCv1/NLMQ1_JVC_C", NULL, 0, 1, 0x035cb62f);
+	test("conformance/AVCv1/NLMQ2_JVC_C", NULL, 0, 1, 0xe6dd386a);
+	test("conformance/AVCv1/NRF_MW_E", NULL, 0, 1, 0x6b41927a);
+	test("conformance/AVCv1/SL1_SVA_B", NULL, 0, 1, 0xffe9f83a);
+	test("conformance/AVCv1/SVA_BA1_B", NULL, 0, 1, 0xcade3856);
+	test("conformance/AVCv1/SVA_BA2_D", NULL, 0, 1, 0x1702f98b);
+	test("conformance/AVCv1/SVA_Base_B", NULL, 0, 1, 0xd8ec771c);
+	test("conformance/AVCv1/SVA_CL1_E", NULL, 0, 1, 0xc876afd3);
+	test("conformance/AVCv1/SVA_FM1_E", NULL, 0, 1, 0x36f8d7dd);
+	test("conformance/AVCv1/SVA_NL1_B", NULL, 0, 1, 0xeae73e2c);
+	test("conformance/AVCv1/SVA_NL2_E", NULL, 0, 1, 0x2421f70b);
+	test("conformance/AVCv1/cabac_mot_frm0_full", NULL, 0, 1, 0x890afbca);
+	test("conformance/AVCv1/cavlc_mot_frm0_full_B", NULL, 0, 1, 0x9ec0a4a3);
+	test("conformance/FRExt/FRExt1_Panasonic_D", NULL, 0, 1, 0x0c368865);
+	test("conformance/FRExt/FRExt3_Panasonic_E", NULL, 0, 1, 0xd7cbd9a8);
+	test("conformance/FRExt/FRExt_MMCO4_Sony_B", NULL, 0, 1, 0x1af01f58);
+	test("conformance/FRExt/HCAFR1_HHI_C", NULL, 0, 1, 0x49c5bee3);
+	test("conformance/FRExt/HCAFR2_HHI_A", NULL, 0, 1, 0xa4116802);
+	test("conformance/FRExt/HCAFR3_HHI_A", NULL, 0, 1, 0x4480e7e7);
+	test("conformance/FRExt/HCAFR4_HHI_A", NULL, 0, 1, 0x1cfdacf7);
+	test("conformance/FRExt/HCHP1_HHI_B", NULL, 0, 1, 0xb7635209);
+	test("conformance/FRExt/HCHP2_HHI_A", NULL, 0, 1, 0xfaa80264);
+	test("conformance/FRExt/HPCADQ_BRCM_B", NULL, 0, 1, 0xd8999aa2);
+	test("conformance/FRExt/HPCANL_BRCM_C", NULL, 0, 1, 0x09cacb7d);
+	test("conformance/FRExt/HPCAQ2LQ_BRCM_B", NULL, 0, 1, 0x3c32028f);
+	test("conformance/FRExt/HPCA_BRCM_C", NULL, 0, 1, 0x0a3b96a0);
+	test("conformance/FRExt/HPCVNL_BRCM_A", NULL, 0, 1, 0x5c47280a);
+	test("conformance/FRExt/HPCV_BRCM_A", NULL, 0, 1, 0x09f6c1f7);
+	test("conformance/FRExt/brcm_freh3", NULL, 0, 1, 0xa71d59e0);
+	test("conformance/FRExt/brcm_freh8", NULL, 0, 1, 0x494235b1);
+	test("conformance/FRExt/brcm_freh9", NULL, 0, 1, 0x2d742d2b);
+	test("conformance/FRExt/freh12_b", NULL, 0, 1, 0xce57c798);
+	test("conformance/FRExt/freh1_b", NULL, 0, 1, 0xbcd9255c);
+	test("conformance/FRExt/freh2_b", NULL, 0, 1, 0xfe9cb6ef);
+	test("conformance/MVC/MVCDS-4", NULL, 0, 1, 0xa2f68956);
+	test("conformance/MVC/MVCDS-5", NULL, 0, 1, 0xd84233e3);
+	test("conformance/MVC/MVCDS-6", NULL, 0, 1, 0x6f5578ae);
+	test("conformance/MVC/MVCDS1", NULL, 0, 1, 0xacf8f04d);
+	test("conformance/MVC/MVCDS2", NULL, 0, 1, 0x15ceb4b3);
+	test("conformance/MVC/MVCDS3", NULL, 0, 1, 0xd3b6d013);
+	test("conformance/MVC/MVCRP_1", NULL, 0, 1, 0x7eb9a43b);
+	test("conformance/MVC/MVCRP_2", NULL, 0, 1, 0xb741f7f3);
+	test("conformance/MVC/MVCRP_3", NULL, 0, 1, 0x62ec0420);
+	test("conformance/MVC/MVCRP_4", NULL, 0, 1, 0x6127713b);
+	test("conformance/MVC/MVCSPS-1", NULL, 0, 1, 0xffdc19a5);
 	printf("\e[A\e[K%d " GREEN "PASS " RESET, count_pass);
 	if (count_miss > 0)
 		printf("%d " YELLOW "MISS " RESET, count_miss);

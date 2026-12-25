@@ -1,0 +1,103 @@
+--- # Slices sent several times, which have nothing left to decode
+# Frames are 1x4 macroblocks in two slices, intra ones with a bright first macroblock per slice, and
+# inter ones copying the previous frame. With worker threads, a repeated slice may be received
+# before, while or after its frame is completed, and the last one ends the stream.
+# Expected output: POC 0 2 4 6, without concealment. POC 2 is identical to 0, and 6 to 4. All
+# return values are 0 (repeated slices are found invalid while decoding).
+
+# templates (not encoded by gen_avc.py)
+- !template &idr
+  nal_ref_idc: 1
+  nal_unit_type: 5 # Coded slice of an IDR picture
+  first_mb_in_slice: 0
+  slice_type: 2 # I
+  pic_parameter_set_id: 0
+  frame_num: {bits: 4, absolute: 0}
+  idr_pic_id: 0
+  pic_order_cnt: {type: 0, bits: 6, absolute: 0}
+  no_output_of_prior_pics_flag: 0
+  long_term_reference_flag: 0
+  slice_qp_delta: 0
+  macroblocks_cavlc:
+  - {mb_type: 3, intra_chroma_pred_mode: 0, mb_qp_delta: 0, coeffLevels: [{nC: 0, c: [16,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}]}
+  - &i4x4 {mb_type: 0, rem_intra4x4_pred_modes: [-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1], intra_chroma_pred_mode: 0, coded_block_pattern: 0}
+
+- !template &p
+  nal_ref_idc: 1
+  nal_unit_type: 1 # Coded slice of a non-IDR picture
+  first_mb_in_slice: 0
+  slice_type: 0 # P
+  pic_parameter_set_id: 0
+  num_ref_idx_active: {override_flag: 0, l0: 1}
+  slice_qp_delta: 0
+  macroblocks_cavlc: [{mb_skip_run: 2}]
+
+- !template &i # I slice of a non-IDR picture
+  nal_ref_idc: 1
+  nal_unit_type: 1 # Coded slice of a non-IDR picture
+  first_mb_in_slice: 0
+  slice_type: 2 # I
+  pic_parameter_set_id: 0
+  slice_qp_delta: 0
+  macroblocks_cavlc:
+  - {mb_type: 3, intra_chroma_pred_mode: 0, mb_qp_delta: 0, coeffLevels: [{nC: 0, c: [32,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}]}
+  - *i4x4
+
+
+
+- nal_ref_idc: 3
+  nal_unit_type: 7 # Sequence parameter set
+  profile_idc: 100 # High
+  constraint_set_flags: [0,0,0,0,0,0]
+  level_idc: 1.0
+  chroma_format_idc: 1 # 4:2:0
+  bit_depth: {luma: 8, chroma: 8}
+  qpprime_y_zero_transform_bypass_flag: 0
+  log2_max_frame_num: 4
+  pic_order_cnt_type: 0
+  log2_max_pic_order_cnt_lsb: 6
+  max_num_ref_frames: 1
+  gaps_in_frame_num_value_allowed_flag: 0
+  pic_size_in_mbs: {width: 1, height: 4}
+  frame_mbs_only_flag: 1
+  direct_8x8_inference_flag: 0
+- nal_ref_idc: 3
+  nal_unit_type: 8 # Picture parameter set
+  pic_parameter_set_id: 0
+  entropy_coding_mode_flag: 0 # CAVLC
+  bottom_field_pic_order_in_frame_present_flag: 0
+  num_slice_groups: 1
+  num_ref_idx_default_active: {l0: 1, l1: 1}
+  weighted_pred_flag: 0 # average
+  weighted_bipred_idc: 0 # average
+  pic_init_qp: 26
+  chroma_qp_index_offset: 0
+  deblocking_filter_control_present_flag: 0
+  constrained_intra_pred_flag: 0
+  redundant_pic_cnt_present_flag: 0
+
+# POC 0: each slice repeated at once
+- {<<: *idr}
+- {<<: *idr}
+- {<<: *idr}
+- {<<: *idr, first_mb_in_slice: 2}
+- {<<: *idr, first_mb_in_slice: 2}
+- {<<: *idr, first_mb_in_slice: 2}
+
+# POC 2: slices repeated after the frame
+- {<<: *p, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+- {<<: *p, first_mb_in_slice: 2, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+- {<<: *p, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+- {<<: *p, first_mb_in_slice: 2, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
+
+# POC 4: the first slice repeated around the second one
+- {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+- {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+- {<<: *i, first_mb_in_slice: 2, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+- {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
+
+# POC 6: the last slice of the stream repeated
+- {<<: *p, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 6}}
+- {<<: *p, first_mb_in_slice: 2, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 6}}
+- {<<: *p, first_mb_in_slice: 2, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 6}}
+- {<<: *p, first_mb_in_slice: 2, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 6}}

@@ -3,7 +3,8 @@
 # SPS) is clamped to 0. Frame 2 (under the second SPS, same format) then unmarks long_term_pic_num 0, i.e. frame 1,
 # and the P frame 3 references ref_idx 1, absent from its list, so it falls back to frame 2.
 # All frames are 1 I_PCM macroblock of luma 64, 96, 160, then the P frame copying its reference.
-# Expected output luma: 64 96 160 160 (96 for the last frame if frame 1 kept LongTermFrameIdx 5)
+# Expected output luma: 64 160 128, since frame 1 is now rejected for its out-of-bounds long_term_frame_idx, and
+# replaced with a gray non-existing frame.
 - &sps
   nal_ref_idc: 3
   nal_unit_type: 7 # Sequence parameter set

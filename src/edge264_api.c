@@ -92,6 +92,7 @@ void edge264_internal_free(void *alloc_ctx, void *ptr, void *alloc_ref) {
 static void join_threads(Edge264Decoder *dec, int n_threads) {
 	pthread_mutex_lock(&dec->lock);
 	dec->shutdown = 1;
+	__atomic_store_n(&dec->reset_tasks, 1, __ATOMIC_RELAXED);
 	pthread_cond_broadcast(&dec->task_ready);
 	pthread_mutex_unlock(&dec->lock);
 	for (int i = 0; i < n_threads; i++)
@@ -374,6 +375,18 @@ void edge264_discard_frames(Edge264Decoder *dec) {
 		return;
 	if (dec->set.n_threads > 1)
 		pthread_mutex_lock(&dec->lock);
+	
+	// drop the tasks not started yet, and interrupt the others without waiting for them
+	for (unsigned p = dec->pending_tasks; p; p &= p - 1) {
+		int i = __builtin_ctz(p);
+		if (dec->set.nal_cb != NULL)
+			dec->set.nal_cb(dec->set.nal_ctx, dec->tasks[i].gb.nal_ref, 0);
+		dec->task_dependencies[i] = 0;
+		dec->taskPics[i] = -1;
+	}
+	dec->busy_tasks &= ~dec->pending_tasks;
+	dec->pending_tasks = dec->ready_tasks = 0;
+	__atomic_store_n(&dec->reset_tasks, 1, __ATOMIC_RELAXED);
 	dec->to_get_frames = dec->output_frames = 0; // discard all frames rather than outputting them
 	dec->frame_top_poc = INT64_MIN; // and skip end_access_unit
 	end_sequence(dec);
@@ -422,7 +435,7 @@ int edge264_decode_nal(Edge264Decoder *dec, const uint8_t *buf, size_t size, voi
 	
 	// give back the samples from the application that are not used anymore, including the last frame lent
 	if (dec->set.alloc_cb != edge264_internal_alloc) {
-		for (uint64_t o = ~(unavail_frames(dec) | depended_frames(dec)); o; o &= o - 1) {
+		for (uint64_t o = ~(unavail_frames(dec) | r_frames(dec) | w_frames(dec)); o; o &= o - 1) {
 			int i = __builtin_ctzll(o);
 			if (dec->samples_buffers[i] != NULL) {
 				dec->set.free_cb(dec->set.alloc_ctx, dec->samples_buffers[i], dec->alloc_refs[i]);
@@ -477,9 +490,9 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out) {
 	if (dec->set.n_threads > 1)
 		pthread_mutex_lock(&dec->lock);
 	
-	// give back the samples from the application that are not used anymore, including the last frame lent
+	// give back the samples from the application that are not used anymore
 	if (dec->set.alloc_cb != edge264_internal_alloc) {
-		for (uint64_t o = ~(unavail_frames(dec) | depended_frames(dec)); o; o &= o - 1) {
+		for (uint64_t o = ~(unavail_frames(dec) | r_frames(dec) | w_frames(dec)); o; o &= o - 1) {
 			int i = __builtin_ctzll(o);
 			if (dec->samples_buffers[i] != NULL) {
 				dec->set.free_cb(dec->set.alloc_ctx, dec->samples_buffers[i], dec->alloc_refs[i]);
@@ -506,12 +519,14 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out) {
 			pics[v] = pic;
 	}
 
-	// output if pic0 or pic1 is set and all of them are bumped and fully decoded
+	// output once pic0 or pic1 is set and all of them are bumped and fully decoded
 	int pic0 = pics[0], pic1 = pics[1], res = EDGE264_NOFRAME;
 	if ((pic0 >= 0 || pic1 >= 0) &&
-		(pic0 < 0 || (dec->output_frames & 1ull << pic0 && dec->next_deblock_addr[pic0] == INT_MAX)) &&
-		(pic1 < 0 || (dec->output_frames & 1ull << pic1 && dec->next_deblock_addr[pic1] == INT_MAX)))
+		(pic0 < 0 || dec->output_frames & 1ull << pic0) &&
+		(pic1 < 0 || dec->output_frames & 1ull << pic1))
 	{
+		while ((pic0 >= 0 && dec->next_deblock_addr[pic0] != INT_MAX) || (pic1 >= 0 && dec->next_deblock_addr[pic1] != INT_MAX))
+			pthread_cond_wait(&dec->task_complete, &dec->lock);
 		memset(out, 0, sizeof(*out));
 		out->fmt = dec->format;
 		out->fmt.flags = (out->fmt.flags & ~EDGE264_FMT_MVC) | (pic1 >= 0 ? EDGE264_FMT_MVC : 0); // unset for frames preceding the first SSPS
@@ -540,7 +555,7 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out) {
 		out->frame_ref = dec->frame_refs[first];
 		out->decode_order = dec->FrameIds[first];
 		out->frame_flags = (dec->erroneous_frames & views ? EDGE264_FRM_CONCEALED : 0) |
-			(dec->bad_reference_frames & views ? EDGE264_FRM_BADREFERENCE : 0) |
+			(dec->missing_ref_frames & views ? EDGE264_FRM_MISSINGREF : 0) |
 			(lowest_poc < dec->last_output_poc ? EDGE264_FRM_OUTOFORDER : 0) |
 			(dec->slice_type_frames[0] & views ? EDGE264_FRM_HASPSLICE : 0) |
 			(dec->slice_type_frames[1] & views ? EDGE264_FRM_HASBSLICE : 0) |

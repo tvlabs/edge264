@@ -149,7 +149,7 @@ static int enable_yuv = 1;
 static const char *moveup = "";
 FILE *trace_file = NULL;
 static void log_trace(void *f, const char *str) { fputs(str, f); }
-static Edge264Decoder *d;
+static Edge264Settings s = {.n_threads = 1, .flags = EDGE264_SET_NONALCOPY};
 static Edge264Frame out;
 static const uint8_t *conf[2];
 static SDL_Window *window;
@@ -350,6 +350,11 @@ static int decode_file(const char *name0)
 		moveup = "\e[A\e[K";
 		
 		// decode the entire file and FAIL on any error
+		Edge264Decoder *d;
+		if (edge264_open(&d, &s)) {
+			fprintf(stderr, "cannot open decoder\n");
+			exit(1);
+		}
 		nal += edge264_find_start_code(nal, s0, 0) + 3; // skip the [0]001 delimiter
 		int res;
 		do {
@@ -375,10 +380,9 @@ static int decode_file(const char *name0)
 				}
 			}
 		} while (res == 0 || res == EDGE264_FULL || res == EDGE264_DRAINFORMAT);
-		edge264_discard_frames(d);
+		edge264_close(&d); // also stops all threads before unmapping the files
 		if (res == COMPLETE && conf[0] != NULL && conf[0] != end1)
 			res = EDGE264_BADSTREAM;
-		// FIXME interrupt all threads before closing the files!
 		
 		// print the file that was decoded
 		count_pass += res == COMPLETE;
@@ -415,7 +419,6 @@ int main(int argc, char *argv[])
 	const char *file_name = "conformance";
 	int benchmark = 0;
 	int help = 0;
-	Edge264Settings s = {.n_threads = 1, .flags = EDGE264_SET_NONALCOPY};
 	for (int i = 1; i < argc; i++) {
 		if (argv[i][0] != '-') {
 			file_name = argv[i];
@@ -467,10 +470,6 @@ int main(int argc, char *argv[])
 	
 	struct timespec t0, t1;
 	clock_gettime(CLOCK_MONOTONIC, &t0);
-	if (edge264_open(&d, &s)) {
-		fprintf(stderr, "cannot open decoder\n");
-		return 1;
-	}
 	
 	// check if input is a directory by trying to move into it
 	if (chdir(file_name) < 0) {
@@ -495,7 +494,6 @@ int main(int argc, char *argv[])
 		printf("%s%d " GREEN "PASS" RESET ", %d " YELLOW "UNSUPPORTED" RESET ", %d " RED "FAIL" RESET ", %d " BLUE "FLAGGED" RESET "\n", moveup, count_pass, count_unsup, count_fail, count_flag);
 	else
 		printf("%s%d " GREEN "PASS" RESET ", %d " YELLOW "UNSUPPORTED" RESET ", %d " RED "FAIL" RESET "\n", moveup, count_pass, count_unsup, count_fail);
-	edge264_close(&d);
 	
 	// close SDL if enabled
 	if (display) {

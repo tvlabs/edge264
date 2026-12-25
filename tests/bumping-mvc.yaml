@@ -7,7 +7,7 @@
 # the non-base view, both inferred as for a single view when absent (rather than a DPB shared
 # by both views as in C.1 and G.10.2.1 f).
 # Pairs of frames of POC p are written p, frames output alone pb (base view) or pn (non-base).
-# A missing view is replaced by a non-existing view (copy of its closest frame, or gray), so
+# A missing view is replaced by a non-existing view (gray), so
 # the frames of an access unit missing a view are still written p.
 # M scenarios cover the normal behaviour, E scenarios errors inside 3D sequences, and X
 # scenarios a non-base view that starts or stops, or switches between 2D and 3D.
@@ -1849,10 +1849,10 @@
 
 # X14: the non-base view of POC 4 is missing, and the only frames left in this view are POC 8
 # (brighter) and a non-existing frame from a frame_num gap, whose POC is 0 with
-# pic_order_cnt_type=0. It must be replaced by a copy of POC 8 rather than of the latter, although
-# lower POCs are preferred.
+# pic_order_cnt_type=0. It is gray for now, and once missing views are copied from an actual frame
+# again, it must be a copy of POC 8 rather than of the latter, although lower POCs are preferred.
 # max_num_reorder_frames=1, max_dec_frame_buffering=4
-# Expected output: 0 4 8, with identical non-base views in 4 and 8
+# Expected output: 0 4 8, with a gray non-base view in 4
 
 - {<<: *sps, vui_parameters: {<<: *vui, max_num_reorder_frames: 1, max_dec_frame_buffering: 4}}
 - {<<: *pps}

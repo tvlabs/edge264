@@ -222,7 +222,7 @@ else ifeq ($(OS),ios)
 endif
 
 # Required flags are prepended; user CFLAGS come last so they can always override.
-_THREADFLAG := $(if $(findstring $(OS),macos linux android),-pthread)
+_THREADFLAG := $(if $(findstring $(OS),macos linux android wasm),-pthread)
 override CFLAGS := -std=gnu11 -O3 -flax-vector-conversions -Wno-override-init $(_SANITIZEFLAGS) $(_ARCHFLAGS) $(_THREADFLAG) $(CFLAGS)
 
 # ---- Object file flags -------------------------------------------------------
@@ -233,7 +233,7 @@ override OBJFLAGS := $(_PICFLAG) -DEDGE264_BUILD -fvisibility=hidden $(OBJFLAGS)
 
 # ---- Common linker flags -----------------------------------------------------
 ifeq ($(OS),wasm)
-  override LDFLAGS := -sSTRICT=1 -sALLOW_MEMORY_GROWTH=1 $(_SANITIZEFLAGS) $(LDFLAGS)
+  override LDFLAGS := -pthread -sSTRICT=1 -sALLOW_MEMORY_GROWTH=1 -Wno-pthreads-mem-growth $(_SANITIZEFLAGS) $(LDFLAGS)
 else
   override LDFLAGS := $(_SANITIZEFLAGS) $(LDFLAGS)
 endif
@@ -249,7 +249,8 @@ else ifeq ($(OS),android)
 else ifeq ($(OS),windows)
   override LIBFLAGS := -shared $(LDFLAGS) $(LIBFLAGS)
 else ifeq ($(OS),wasm)
-  override LIBFLAGS := -sEXPORTED_FUNCTIONS=_malloc,_free,_edge264_version,_edge264_version_string,_edge264_find_start_code,_edge264_open,_edge264_close,_edge264_end_access_unit,_edge264_end_sequence,_edge264_end_stream,_edge264_discard_frames,_edge264_decode_nal,_edge264_get_frame $(LDFLAGS) $(LIBFLAGS)
+  # threads must exist before a blocking call from the main thread, so create as many as n_threads=0 uses (append LIBFLAGS=-sPTHREAD_POOL_SIZE=N to change it)
+  override LIBFLAGS := -sPTHREAD_POOL_SIZE=navigator.hardwareConcurrency -sEXPORTED_FUNCTIONS=_malloc,_free,_edge264_version,_edge264_version_string,_edge264_find_start_code,_edge264_open,_edge264_close,_edge264_end_access_unit,_edge264_end_sequence,_edge264_end_stream,_edge264_discard_frames,_edge264_decode_nal,_edge264_get_frame $(LDFLAGS) $(LIBFLAGS)
 endif
 
 # ---- Linker flags for the executables ----------------------------------------
@@ -270,7 +271,7 @@ else ifeq ($(OS),macos)
     override EXEFLAGS := -Wl,-rpath,@loader_path $(_LIBNAME) $(LDFLAGS) $(EXEFLAGS)
   endif
 else ifeq ($(OS),wasm)
-  override EXEFLAGS := -sNODERAWFS=1 $(_OBJNAMES) $(LDFLAGS) $(EXEFLAGS)
+  override EXEFLAGS := -sNODERAWFS=1 -sPTHREAD_POOL_SIZE=16 $(_OBJNAMES) $(LDFLAGS) $(EXEFLAGS)
 else
   override EXEFLAGS := $(_LIBNAME) $(LDFLAGS) $(EXEFLAGS)
 endif

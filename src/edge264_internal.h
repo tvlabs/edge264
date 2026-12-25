@@ -209,6 +209,7 @@ typedef struct {
 	uint8_t delta_pic_order_always_zero_flag; // 0..1, pic_order_cnt_type==1
 	uint8_t num_ref_frames_in_pic_order_cnt_cycle; // 0..255, pic_order_cnt_type==1
 	uint8_t max_num_ref_frames; // 0..16, capped at 8 with MVC so that each view fits in 32 slots
+	uint8_t gaps_in_frame_num_value_allowed_flag; // 0..1
 	uint8_t frame_mbs_only_flag; // 0..1
 	uint8_t mb_adaptive_frame_field_flag; // 0..1
 	uint8_t direct_8x8_inference_flag; // 0..1
@@ -256,6 +257,7 @@ typedef struct {
 typedef struct {
 	Edge264GetBits gb; // must be first in struct to use the same pointer for bitstream functions
 	uint8_t slice_type; // 0..2
+	uint8_t view_id; // 0..1
 	uint8_t field_pic_flag; // 0..1
 	uint8_t bottom_field_flag; // 0..1
 	uint8_t MbaffFrameFlag; // 0..1
@@ -451,7 +453,7 @@ typedef struct {
  * max_num_ref_frames is capped at 8 so they never starve.
  * With multithreading, a frame being in DPB or bumped is independent from its
  * decoding state. It may be bumped even before starting to decode. However it
- * must be complete to be yielded by get_frame.
+ * must be complete to be yielded by get_frame, which waits for it when due.
  * A frame slot is free for reuse when it is not a reference [anymore], it has
  * been yielded by edge264_get_frame, and it is not being used as a reference in
  * the asynchronous decoding of another frame.
@@ -461,6 +463,7 @@ typedef struct Edge264Decoder {
 	// decoder scope
 	Edge264GetBits gb; // must be first in the struct to use the same pointer for bitstream functions
 	int8_t shutdown; // 0..1, set to order worker threads to exit
+	int8_t reset_tasks; // 0..1, set to interrupt worker threads at their next row, until the next slice waits for them (atomic)
 	int8_t nal_ref_idc; // 2 significant bits, value for the current NAL
 	int8_t nal_unit_type; // 5 significant bits, value for the current NAL
 	int8_t IdrPicFlag; // 1 significant bit, value for the current slice NAL
@@ -480,10 +483,10 @@ typedef struct Edge264Decoder {
 	Edge264Macroblock *mb_buffers[64]; // each preceded by an unavailable macroblock
 	uint64_t frame_flip_bits; // bitfield storing target values of bit 0 in mb->recovery_bits for each frame
 	pthread_t threads[16];
-	pthread_mutex_t lock;
+	pthread_mutex_t lock; // protects all fields but atomic ones, and tasks once started
 	pthread_cond_t task_ready;
 	pthread_cond_t task_progress; // signals next_deblock_addr has been updated
-	pthread_cond_t task_complete;
+	pthread_cond_t task_complete; // only waited by the main thread, for a task, a slot or a frame to output
 	uint16_t pending_tasks; // task fields are accessed concurrently from multiple threads, and reset by worker_loop when tasks complete
 	uint16_t busy_tasks; // bitmask for tasks that are either pending or processed in a thread
 	uint16_t ready_tasks;
@@ -502,15 +505,15 @@ typedef struct Edge264Decoder {
 	uint64_t to_get_frames; // bitfield for frames that have not been returned by get_frame yet
 	uint64_t output_frames; // bitfield for frames that have been bumped for output and not returned by get_frame yet
 	uint64_t erroneous_frames; // bitfield for frames with concealed macroblocks or inferred from a frame_num gap
-	uint64_t bad_reference_frames; // bitfield for frames with a missing or erroneous reference in their active lists
+	uint64_t missing_ref_frames; // bitfield for frames with a missing reference in their active lists
 	uint64_t slice_type_frames[3]; // [slice_type], bitfields for frames with at least one slice of each type
 	int64_t last_output_poc; // highest POC returned by get_frame, frames below it are output with EDGE264_FRM_OUTOFORDER
 	void *frame_refs[64]; // values of frame_ref for the first slice of each frame, shared by both views
 	uint32_t FrameIds[64]; // unique identifiers for each frame, incremented in decoding order
 	int32_t FrameNums[64]; // signed to be used along FieldOrderCnt in initial reference ordering
 	int64_t FieldOrderCnt[64][2]; // [pic][top/bottom], upper half is poc_msb of the GOP to keep output in increasing order
-	int32_t remaining_mbs[64] __attribute__((aligned(64))); // when 0 all mbs have been decoded yet not deblocked
-	union { int32_t next_deblock_addr[64]; i32x4 next_deblock_addr_v[16]; }; // next CurrMbAddr value for which mbB will be deblocked, when INT_MAX the picture is complete
+	int32_t remaining_mbs[64] __attribute__((aligned(64))); // when 0 all mbs have been decoded yet not deblocked (atomic)
+	union { int32_t next_deblock_addr[64]; i32x4 next_deblock_addr_v[16]; }; // next CurrMbAddr value for which mbB will be deblocked, when INT_MAX the picture is complete (atomic, INT_MAX being set with lock held)
 	
 	// sequence scope (cleared by end_sequence from hH onward, so keep all scopes below)
 	int8_t hH; // last decoded timestamp hours, 0..23
@@ -1437,10 +1440,16 @@ static inline uint64_t dpb_frames(Edge264Decoder *dec, int view) {
 static inline uint64_t unavail_frames(Edge264Decoder *dec) {
 	return dec->prev_short_term_frames | dec->prev_long_term_frames | dec->to_get_frames | dec->output_frames | (uint64_t)(dec->au.spare_frame >= 0) << (dec->au.spare_frame & 63);
 }
-static inline uint64_t depended_frames(Edge264Decoder *dec) {
+static inline uint64_t r_frames(Edge264Decoder *dec) {
 	u64x2 a = dec->task_dependencies_v[0] | dec->task_dependencies_v[1] | dec->task_dependencies_v[2] | dec->task_dependencies_v[3] |
 	          dec->task_dependencies_v[4] | dec->task_dependencies_v[5] | dec->task_dependencies_v[6] | dec->task_dependencies_v[7];
 	return a[0] | a[1];
+}
+static inline uint64_t w_frames(Edge264Decoder *dec) {
+	uint64_t m = 0;
+	for (unsigned b = dec->busy_tasks; b; b &= b - 1)
+		m |= 1ull << dec->taskPics[__builtin_ctz(b)];
+	return m;
 }
 // relative time with microsecond precision
 static always_inline uint64_t get_relative_time_us() {
@@ -1580,8 +1589,8 @@ static void transform_dc4x4(Edge264Context *ctx, int iYCbCr);
 static void transform_dc2x2(Edge264Context *ctx);
 
 // edge264_slice.c
-static noinline void parse_slice_data_cavlc(Edge264Context *ctx);
-static noinline void parse_slice_data_cabac(Edge264Context *ctx);
+static noinline int parse_slice_data_cavlc(Edge264Context *ctx);
+static noinline int parse_slice_data_cabac(Edge264Context *ctx);
 
 // edge264_api.c
 void *edge264_internal_alloc(void *alloc_ctx, size_t size, size_t align, void **alloc_ref);

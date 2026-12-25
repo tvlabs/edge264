@@ -53,16 +53,16 @@ extern "C" {
 #define EDGE264_FULL 3
 #define EDGE264_DRAINFORMAT 4
 #define EDGE264_NOFRAME 5
-#define EDGE264_WOULDBLOCK 6
+#define EDGE264_WOULDBLOCK 6 // reserved for later non-blocking calls
 #define EDGE264_BADPARAM 7
 #define EDGE264_NOMEM 8
 
-#define EDGE264_SET_NONALCOPY (1 << 0) // NALs are valid until end of sequence, don't copy them when nal_cb==NULL
+#define EDGE264_SET_NONALCOPY (1 << 0) // don't copy frame NALs when nal_cb==NULL (they should be valid until their frame is returned)
 
 #define EDGE264_FMT_MVC (1 << 0) // two views, given in samples_mvc
 
 #define EDGE264_FRM_CONCEALED (1 << 0) // some macroblocks were concealed, or a view was missing
-#define EDGE264_FRM_BADREFERENCE (1 << 1) // a reference list held a missing frame or a CONCEALED frame
+#define EDGE264_FRM_MISSINGREF (1 << 1) // a reference list held a missing frame
 #define EDGE264_FRM_OUTOFORDER (1 << 2) // output after a frame with a higher display_order
 #define EDGE264_FRM_HASISLICE (1 << 3)
 #define EDGE264_FRM_HASPSLICE (1 << 4)
@@ -109,7 +109,7 @@ typedef struct Edge264Settings {
 	uint8_t max_level; // memory limit, e.g. 31: 480p, 32: 720p, 42: 1080p, 52: 4K, 0: no limit
 	uint8_t log_verbosity; // 0: none, 1: NAL results, 2: +SEI, 3: +NAL headers, 4: +macroblocks
 	int8_t min_reorder_depth; // 0..16, lower bound on reorder latency, 0: n_threads, -1: no bound
-	uint8_t reserved[32]; // 0
+	uint8_t reserved[64]; // 0
 } Edge264Settings;
 
 typedef struct Edge264Frame {

@@ -1089,16 +1089,15 @@ static noinline void deblock_mb(Edge264Context *ctx)
 		i8x16 bS0aacc = ziplo32(bS0aceg, bS0aceg);
 		i8x16 bS0eegg = ziphi32(bS0aceg, bS0aceg);
 		
-		// CAVLC stores per-4x4 counts for 8x8 blocks, turn them into per-8x8 flags
+		// CAVLC stores per-4x4 counts for 8x8 blocks, turn them into per-8x8 flags (may execute from a CABAC task deblocking a CAVLC mb)
+		// FIXME optimize?
 		i8x16 nC = mb->nC_v[0], nCA = mbA->nC_v[0], nCB = mbB->nC_v[0];
-		if (!ctx->t.pps.entropy_coding_mode_flag) {
-			if (mb->f.transform_size_8x8_flag)
-				nC = (i8x16)((i32x4)nC == 0) - -1;
-			if (mbA->f.transform_size_8x8_flag)
-				nCA = (i8x16)((i32x4)nCA == 0) - -1;
-			if (mbB->f.transform_size_8x8_flag)
-				nCB = (i8x16)((i32x4)nCB == 0) - -1;
-		}
+		if (mb->f.transform_size_8x8_flag)
+			nC = (i8x16)((i32x4)nC == 0) - -1;
+		if (mbA->f.transform_size_8x8_flag)
+			nCA = (i8x16)((i32x4)nCA == 0) - -1;
+		if (mbB->f.transform_size_8x8_flag)
+			nCB = (i8x16)((i32x4)nCB == 0) - -1;
 		
 		// compute masks for edges with bS=2
 		static const i8x16 shufV = {0, 2, 8, 10, 1, 3, 9, 11, 4, 6, 12, 14, 5, 7, 13, 15};

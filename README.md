@@ -36,7 +36,7 @@ Below is an overview of optional features versus Baseline (**BP**), Extended (**
 | Separate color planes | | | | | | 💡 1.8 |
 | Lossless coding | | | | | | 💡 1.8 |
 | Max. number of views | 1 | 1 | 1 | 1 | 2 | 2 |
-| Multithreaded decoding | | | | | | experimental 💡 1.0 |
+| Multithreaded decoding | | | | | | ✓ |
 
 
 # Roadmap
@@ -51,7 +51,7 @@ Dates are targets, not guarantees. This is a solo project, so any change to a da
 | ✓ | Fixes for wrong output on valid streams; constrained intra prediction, PPS ids ≥ 4, tolerance of common encoder defects |
 | 2026-11-27 | Draft 1.0 API published for feedback |
 | 2026-12-11 | GStreamer element and VLC module prototypes running on the draft API |
-| 2026-12-31 | Task-based multithreaded decoding, with identical output at any thread count |
+| ✓ | Task-based multithreaded decoding, with identical output at any thread count |
 | 2027-01-08 | API freeze, release candidate |
 | 2027-01-22 | Error concealment and performance work merged |
 | 2027-01-29 | **1.0 release** with Linux, macOS and Windows binaries, GStreamer/VLC plugins published and submitted upstream |
@@ -98,7 +98,7 @@ For WebAssembly builds:
 emmake make # add CFLAGS=-mrelaxed-simd to target WASM v3
 ```
 
-The WebAssembly library is currently built with threads, so web pages must be [cross-origin isolated](https://developer.mozilla.org/en-US/docs/Web/API/Window/crossOriginIsolated) to load it. It creates one Web Worker per logical core at startup (add `LIBFLAGS=-sPTHREAD_POOL_SIZE=N` to change it). Worker threads beyond this number, counting all decoders, only start once the main thread returns to its event loop.
+The WebAssembly library is currently built with threads, so web pages must be [cross-origin isolated](https://developer.mozilla.org/en-US/docs/Web/API/Window/crossOriginIsolated) to load it. It creates two Web Workers per logical core at startup, 16 at most (add `LIBFLAGS=-sPTHREAD_POOL_SIZE=N` to change it). Worker threads beyond this number, counting all decoders, only start once the main thread returns to its event loop.
 
 You can find lists of targets and options and what they do in the [Makefile](Makefile). To install the library and header, run `make install` (honors `PREFIX`, which defaults to `/usr/local`, and `DESTDIR`).
 
@@ -172,9 +172,8 @@ int main(int argc, char *argv[]) {
 	const uint8_t *nal = buf + 3 + (buf[2] == 0); // skip the [0]001 delimiter
 	const uint8_t *end = buf + st.st_size;
 	size_t size = edge264_find_start_code(nal, end - nal, 0);
-	Edge264Settings s = {.n_threads = 1}; // no worker threads (multithreading is experimental), no logs, auto allocs
 	Edge264Decoder *dec;
-	if (edge264_open(&dec, &s))
+	if (edge264_open(&dec, NULL)) // default settings: two worker threads per core, no logs, auto allocs
 		return 1;
 	Edge264Frame frm;
 	int res = 0;
@@ -280,7 +279,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > 	uint8_t n_threads; // 0: auto, 1: decode on calling thread, 2..16: on worker threads
 > 	uint8_t max_level; // memory limit, e.g. 31: 480p, 32: 720p, 42: 1080p, 52: 4K, 0: no limit
 > 	uint8_t log_verbosity; // 0: none, 1: NAL results, 2: +SEI, 3: +NAL headers, 4: +macroblocks
-> 	int8_t min_reorder_depth; // -1..16, lower bound on reorder latency, 0: n_threads, -1: none
+> 	int8_t min_reorder_depth; // -1..16, lower bound on reorder latency, 0: scales with n_threads, -1: none
 > 	uint8_t reserved[64]; // 0
 > } Edge264Settings;
 > ```

@@ -445,7 +445,7 @@ int main(int argc, char *argv[])
 			"-b\tbenchmark decoding time and memory usage\n"
 			"-d\tenable display of the videos (requires SDL2)\n"
 			"-f\tprint names of failed files in directory\n"
-			"-m\tenable multi-threading (experimental)\n"
+			"-m\tenable multi-threading\n"
 			"-p\tprint names of passed files in directory\n"
 			"-u\tprint names of unsupported files in directory\n"
 			"-v\tenable output of headers to file trace.yaml (large)\n"

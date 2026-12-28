@@ -4,7 +4,7 @@
  *
  * Usage: bench-harness file.264 [-c] [-t threads]
  * Loads the whole file in memory first, then decodes it (single-threaded by
- * default, -t is 0 for none or -1 for one per CPU) and prints one line "frames=N
+ * default, -t is 0 for none or -1 for the default) and prints one line "frames=N
  * cpu_ns=T proc_ns=T wall_ns=T rss_kb=M res=R", where cpu_ns is the CPU time of
  * the calling thread in edge264 calls only, and proc_ns the CPU time of all
  * threads during decoding. With -c it also prints the CRC-32C of all output

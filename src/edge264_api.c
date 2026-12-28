@@ -294,17 +294,19 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 		dec->sei_indent = dec->set.log_verbosity >= 3 ? "    " : "  ";
 	#endif
 	
-	// get the number of logical cores if requested
+	// by default start 2 threads per logical core since they often wait for reference rows, but don't hold more frames for them
+	int default_depth = dec->set.n_threads;
 	if (dec->set.n_threads == 0) {
 		#ifdef _WIN32
 			int n_cpus = atoi(getenv("NUMBER_OF_PROCESSORS"));
 		#else
 			int n_cpus = sysconf(_SC_NPROCESSORS_ONLN);
 		#endif
-		dec->set.n_threads = clip3(1, 16, n_cpus);
+		default_depth = clip3(1, 16, n_cpus);
+		dec->set.n_threads = default_depth > 1 ? mins(default_depth * 2, 16) : 1;
 	}
 	if (dec->set.min_reorder_depth <= 0)
-		dec->set.min_reorder_depth = dec->set.min_reorder_depth == 0 && dec->set.n_threads > 1 ? dec->set.n_threads : 0;
+		dec->set.min_reorder_depth = dec->set.min_reorder_depth == 0 && dec->set.n_threads > 1 ? default_depth : 0;
 	
 	// if multithreading is disabled we are done, otherwise initialize all
 	if (dec->set.n_threads == 1)
@@ -559,7 +561,7 @@ int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out) {
 		(pic0 < 0 || dec->output_frames & 1ull << pic0) &&
 		(pic1 < 0 || dec->output_frames & 1ull << pic1))
 	{
-		while ((pic0 >= 0 && dec->next_deblock_addr[pic0] != INT_MAX) || (pic1 >= 0 && dec->next_deblock_addr[pic1] != INT_MAX))
+		while ((pic0 >= 0 && __atomic_load_n(&dec->next_deblock_addr[pic0], __ATOMIC_RELAXED) != INT_MAX) || (pic1 >= 0 && __atomic_load_n(&dec->next_deblock_addr[pic1], __ATOMIC_RELAXED) != INT_MAX))
 			pthread_cond_wait(&dec->task_complete, &dec->lock);
 		memset(out, 0, sizeof(*out));
 		out->fmt = dec->format;

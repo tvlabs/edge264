@@ -108,7 +108,7 @@ typedef struct Edge264Settings {
 	uint8_t n_threads; // 0: auto, 1: decode on calling thread, 2..16: on worker threads
 	uint8_t max_level; // memory limit, e.g. 31: 480p, 32: 720p, 42: 1080p, 52: 4K, 0: no limit
 	uint8_t log_verbosity; // 0: none, 1: NAL results, 2: +SEI, 3: +NAL headers, 4: +macroblocks
-	int8_t min_reorder_depth; // -1..16, lower bound on reorder latency, 0: n_threads, -1: none
+	int8_t min_reorder_depth; // -1..16, lower bound on reorder latency, 0: scales with n_threads, -1: none
 	uint8_t reserved[64]; // 0
 } Edge264Settings;
 

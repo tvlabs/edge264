@@ -457,7 +457,7 @@ static void recover_frame(Edge264Decoder *dec, int currPic) {
 	for (uint64_t r = (dec->prev_short_term_frames ^ dec->prev_long_term_frames) & (dec->base_views ^ -view); r; r &= r - 1) {
 		int pic = __builtin_ctzll(r);
 		int64_t diff = llabs(dec->FieldOrderCnt[pic][0] - dec->FieldOrderCnt[currPic][0]);
-		if (pic != currPic && dec->next_deblock_addr[pic] == INT_MAX && diff < best)
+		if (pic != currPic && __atomic_load_n(&dec->next_deblock_addr[pic], __ATOMIC_RELAXED) == INT_MAX && diff < best)
 			best = diff, ref = pic;
 	}
 	c.t.RefPicList[0][0] = ref;
@@ -599,7 +599,7 @@ void *ADD_VARIANT(edge264_worker_loop)(void *arg) {
 			}
 			c.t.RefPicList[0][0] = ref;
 			c.d->busy_tasks |= 1u << task_id; // keeps both frames while waiting for the reference
-			while (ref >= 0 && c.d->next_deblock_addr[ref] != INT_MAX && c.d->reset_tasks == 0)
+			while (ref >= 0 && __atomic_load_n(&c.d->next_deblock_addr[ref], __ATOMIC_RELAXED) != INT_MAX && c.d->reset_tasks == 0)
 				pthread_cond_wait(&c.d->task_progress[ref], &c.d->lock);
 			if (c.d->reset_tasks == 0)
 				conceal_frame(&c, currPic);
@@ -607,7 +607,7 @@ void *ADD_VARIANT(edge264_worker_loop)(void *arg) {
 		}
 		if (c.thread_id < 0)
 			return (void *)ret;
-		if (c.d->next_deblock_addr[currPic] == INT_MAX)
+		if (__atomic_load_n(&c.d->next_deblock_addr[currPic], __ATOMIC_RELAXED) == INT_MAX)
 			pthread_cond_broadcast(&c.d->task_progress[currPic]);
 		pthread_cond_signal(&c.d->task_complete);
 	}
@@ -754,7 +754,7 @@ static void end_access_unit(Edge264Decoder *dec) {
 			dec->PrevRefFrameNum[view_id] = dec->FrameNums[pic];
 			dec->prevPicOrderCnt[view_id] = (int32_t)dec->FieldOrderCnt[pic][0];
 		}
-		if (dec->next_deblock_addr[pic] != INT_MAX && (w_frames(dec) & 1ull << pic) == 0)
+		if (__atomic_load_n(&dec->next_deblock_addr[pic], __ATOMIC_RELAXED) != INT_MAX && (w_frames(dec) & 1ull << pic) == 0)
 			recover_frame(dec, pic);
 		if (dec->base_views == UINT64_MAX) break;
 	}
@@ -1305,7 +1305,7 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 		dec->reset_tasks = 0;
 		int mbs = (dec->sps[0].pic_width_in_mbs + 1) * dec->sps[0].pic_height_in_mbs - 1;
 		for (int i = 0; i < 64; i++) {
-			if (dec->mb_buffers[i] != NULL && dec->next_deblock_addr[i] != INT_MAX) {
+			if (dec->mb_buffers[i] != NULL && __atomic_load_n(&dec->next_deblock_addr[i], __ATOMIC_RELAXED) != INT_MAX) {
 				for (int j = 0; j < mbs; j++)
 					dec->mb_buffers[i][j].recovery_bits = dec->frame_flip_bits >> i & 1;
 				dec->next_deblock_addr[i] = INT_MAX;
@@ -1621,7 +1621,7 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 	// conceal the other view if it is incomplete without tasks left, since it ends here
 	// FIXME poor solution, MVC concealment needs refactoring
 	int other_pic = dec->au.currPic[au.view_id ^ 1];
-	if (other_pic >= 0 && dec->next_deblock_addr[other_pic] != INT_MAX && (w_frames(dec) & 1ull << other_pic) == 0)
+	if (other_pic >= 0 && __atomic_load_n(&dec->next_deblock_addr[other_pic], __ATOMIC_RELAXED) != INT_MAX && (w_frames(dec) & 1ull << other_pic) == 0)
 		recover_frame(dec, other_pic);
 	
 	uint64_t dependencies = refs_to_mask(t);
@@ -1630,7 +1630,7 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 		dec->missing_ref_frames |= 1ull << pic;
 	
 	// a slice has nothing left to decode in a complete frame, still return 0 since this depends on the progress of workers
-	if (dec->next_deblock_addr[pic] == INT_MAX) {
+	if (__atomic_load_n(&dec->next_deblock_addr[pic], __ATOMIC_RELAXED) == INT_MAX) {
 		if (dec->set.nal_cb != NULL)
 			dec->set.nal_cb(dec->set.nal_ctx, dec->gb.nal_ref, EDGE264_BADSTREAM);
 		dec->gb.end = NULL;

@@ -200,6 +200,13 @@ ifneq ($(SANITIZE),)
     # UndefinedBehaviorSanitizer: disable checks for expected compiler behaviors
     _SANITIZEFLAGS += -fno-sanitize=alignment,shift-base,array-bounds
   endif
+  ifneq (,$(findstring thread,$(SANITIZE)))
+    # ThreadSanitizer: add function names and lines to reports
+    _SANITIZEFLAGS += -fno-omit-frame-pointer -g
+    ifneq (,$(findstring address,$(SANITIZE))$(findstring memory,$(SANITIZE)))
+      $(error SANITIZE: 'thread' is mutually exclusive with 'address' and 'memory')
+    endif
+  endif
 endif
 
 # -march=native is only injected for native builds (CC == CCLD).
@@ -250,7 +257,7 @@ else ifeq ($(OS),windows)
   override LIBFLAGS := -shared $(LDFLAGS) $(LIBFLAGS)
 else ifeq ($(OS),wasm)
   # threads must exist before a blocking call from the main thread, so create as many as n_threads=0 uses (append LIBFLAGS=-sPTHREAD_POOL_SIZE=N to change it)
-  override LIBFLAGS := -sPTHREAD_POOL_SIZE=navigator.hardwareConcurrency -sEXPORTED_FUNCTIONS=_malloc,_free,_edge264_version,_edge264_version_string,_edge264_find_start_code,_edge264_open,_edge264_close,_edge264_end_access_unit,_edge264_end_sequence,_edge264_end_stream,_edge264_discard_frames,_edge264_decode_nal,_edge264_get_frame $(LDFLAGS) $(LIBFLAGS)
+  override LIBFLAGS := '-sPTHREAD_POOL_SIZE=Math.min(navigator.hardwareConcurrency*2,16)' -sEXPORTED_FUNCTIONS=_malloc,_free,_edge264_version,_edge264_version_string,_edge264_find_start_code,_edge264_open,_edge264_close,_edge264_end_access_unit,_edge264_end_sequence,_edge264_end_stream,_edge264_discard_frames,_edge264_decode_nal,_edge264_get_frame $(LDFLAGS) $(LIBFLAGS)
 endif
 
 # ---- Linker flags for the executables ----------------------------------------
@@ -543,6 +550,7 @@ help:
 	@echo "  make V=yes"
 	@echo "  make VARIANTS=x86-64-v2,x86-64-v3,logs"
 	@echo "  make SANITIZE=address,undefined"
+	@echo "  make SANITIZE=thread"
 	@echo "  make STATIC=yes"
 	@echo "  make OS=wasm VARIANTS=logs BUILDTOOLS=no"
 	@echo "  make validate FUNCTIONS=edge264_find_start_code"

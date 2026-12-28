@@ -116,12 +116,14 @@ static void test_crc32c() {
 
 static void parse_NALs(Edge264Decoder *d, const char *name, const uint8_t *nal, const uint8_t *end, const uint8_t *expect) {
 	nal += 3 + (nal[2] == 0); // skip the [0]001 delimiter
+	size_t size = edge264_find_start_code(nal, end - nal, 0);
 	Edge264Frame out;
 	for (int i = 0; nal < end; i++) {
-		size_t size = edge264_find_start_code(nal, end - nal, 0);
 		int res = edge264_decode_nal(d, nal, size, NULL, NULL);
-		if (res < EDGE264_FULL)
+		if (res < EDGE264_FULL) {
 			nal += size + 3;
+			size = nal < end ? edge264_find_start_code(nal, end - nal, 0) : 0;
+		}
 		ASSERT(res == expect[i],
 			"%s: NAL at index %d returned %s where %s was expected\n",
 			name, i, ret_to_str(res), ret_to_str(expect[i]));
@@ -509,6 +511,7 @@ static int check_frame(const char *name, const Edge264Frame *out, const uint8_t 
 static uint32_t decode_stream(const char *name, const uint8_t *buf, size_t buf_size, Edge264LogCb log_cb, int lazy, int n_threads, const uint8_t *ref[2], const uint8_t *ref_end[2], int *yuv_fail) {
 	const uint8_t *end = buf + buf_size;
 	const uint8_t *nal = buf + edge264_find_start_code(buf, buf_size, 0) + 3; // skip the [0]001 delimiter
+	size_t size = nal < end ? edge264_find_start_code(nal, end - nal, 0) : 0;
 	Edge264Decoder *d = open_decoder(log_cb, n_threads);
 	ASSERT(d != NULL, "%s: cannot allocate decoder\n", name);
 	uint32_t crc = 0xffffffff;
@@ -517,12 +520,13 @@ static uint32_t decode_stream(const char *name, const uint8_t *buf, size_t buf_s
 	for (int ended = 0; ended == 0 && calls < 2000; calls++) {
 		int full = 1;
 		if (nal < end) {
-			size_t size = edge264_find_start_code(nal, end - nal, 0);
 			int res = edge264_decode_nal(d, nal, size, NULL, (void *)(uintptr_t)(nal - buf));
 			crc = crc32c_u32(crc, res);
 			full = res == EDGE264_FULL;
-			if (res < EDGE264_FULL)
+			if (res < EDGE264_FULL) {
 				nal += size + 3;
+				size = nal < end ? edge264_find_start_code(nal, end - nal, 0) : 0;
+			}
 			int allocated = 0;
 			for (int i = 0; i < 64; i++) {
 				if (d->samples_buffers[i] != NULL)

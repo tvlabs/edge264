@@ -65,19 +65,26 @@ int main(int argc, char *argv[]) {
 	int64_t cpu = 0, proc0 = now_ns(CLOCK_PROCESS_CPUTIME_ID), wall0 = now_ns(CLOCK_MONOTONIC);
 	const uint8_t *nal = buf + edge264_find_start_code(buf, size, 0);
 	nal += 3 + (nal + 2 < end0 && nal[2] == 0);
+	size_t nal_size = nal < end0 ? edge264_find_start_code(nal, end0 - nal, 0) : 0;
 	int res;
 	do {
 		int64_t t0 = now_ns(CLOCK_THREAD_CPUTIME_ID);
 		if (nal < end0) {
-			size_t nal_size = edge264_find_start_code(nal, end0 - nal, 0);
 			res = edge264_decode_nal(dec, nal, nal_size, NULL, NULL);
-			if (res < EDGE264_FULL)
+			if (res < EDGE264_FULL) {
 				nal += nal_size + 3;
+				nal_size = nal < end0 ? edge264_find_start_code(nal, end0 - nal, 0) : 0;
+			}
 		} else {
 			edge264_end_stream(dec);
 			res = -1; // marks a complete decoding
 		}
-		while (!edge264_get_frame(dec, &out)) {
+		#ifdef EDGE264_AVAILFRAME
+			int max_frames = res < 0 ? INT_MAX : res == EDGE264_AVAILFRAME || res == EDGE264_FULL;
+		#else
+			int max_frames = INT_MAX; // commits without EDGE264_AVAILFRAME
+		#endif
+		while (max_frames-- > 0 && !edge264_get_frame(dec, &out)) {
 			cpu += now_ns(CLOCK_THREAD_CPUTIME_ID) - t0;
 			frames++;
 			if (do_crc)
@@ -85,7 +92,7 @@ int main(int argc, char *argv[]) {
 			t0 = now_ns(CLOCK_THREAD_CPUTIME_ID);
 		}
 		cpu += now_ns(CLOCK_THREAD_CPUTIME_ID) - t0;
-	} while (res == 0 || res == EDGE264_FULL || res == EDGE264_DRAINFORMAT);
+	} while (res >= 0 && res != EDGE264_NOTSUP && res != EDGE264_BADSTREAM && res < EDGE264_BADPARAM);
 	int64_t wall = now_ns(CLOCK_MONOTONIC) - wall0;
 	edge264_close(&dec);
 	int64_t proc = now_ns(CLOCK_PROCESS_CPUTIME_ID) - proc0;

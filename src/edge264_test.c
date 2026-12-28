@@ -356,30 +356,28 @@ static int decode_file(const char *name0)
 			exit(1);
 		}
 		nal += edge264_find_start_code(nal, s0, 0) + 3; // skip the [0]001 delimiter
-		int res;
-		do {
+		size_t size = nal < end0 ? edge264_find_start_code(nal, end0 - nal, 0) : 0;
+		int res = 0;
+		while (res == 0 || res == EDGE264_AVAILFRAME || res == EDGE264_FULL) {
 			if (nal < end0) {
-				size_t size = edge264_find_start_code(nal, end0 - nal, 0);
 				// may read up to the next 16-byte boundary after the NAL, which is safe but reported by AddressSanitizer on unpadded buffers
 				res = edge264_decode_nal(d, nal, size, NULL, NULL);
-				if (res < EDGE264_FULL)
+				if (res <= EDGE264_AVAILFRAME) {
 					nal += size + 3;
+					size = nal < end0 ? edge264_find_start_code(nal, end0 - nal, 0) : 0;
+				}
 			} else {
-				edge264_end_stream(d);
-				res = COMPLETE;
+				res = edge264_end_stream(d) ?: COMPLETE; // EDGE264_AVAILFRAME until all frames are taken
 			}
-			// FIXME turn this into a no-loop after 1.0 API
-			while (!edge264_get_frame(d, &out)) {
+			if ((res == EDGE264_AVAILFRAME || res == EDGE264_FULL) && edge264_get_frame(d, &out) == 0) {
 				if (conf[0] != NULL && check_frame()) {
 					res = EDGE264_BADSTREAM;
-					break;
 				} else if (display && draw_frame()) {
 					res = COMPLETE;
 					quit = 1;
-					break;
 				}
 			}
-		} while (res == 0 || res == EDGE264_FULL || res == EDGE264_DRAINFORMAT);
+		}
 		edge264_close(&d); // also stops all threads before unmapping the files
 		if (res == COMPLETE && conf[0] != NULL && conf[0] != end1)
 			res = EDGE264_BADSTREAM;

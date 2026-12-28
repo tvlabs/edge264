@@ -198,7 +198,7 @@ static Edge264Macroblock unavail_mb = {
  * trailing_bits are detected.
  */
 typedef struct {
-	Edge264Format fmt; // reorder_depth, max_frame_buffers, flags and alloc_size stay 0 as they are computed at commit
+	Edge264Format fmt; // reorder_depth, min_frame_buffers, flags and alloc_size stay 0 as they are computed at commit
 	uint8_t ChromaArrayType; // 0..3
 	uint16_t pic_width_in_mbs; // 1..1023
 	uint16_t pic_height_in_mbs; // 1..1055
@@ -485,18 +485,18 @@ typedef struct Edge264Decoder {
 	pthread_t threads[16];
 	pthread_mutex_t lock; // protects all fields but atomic ones, and tasks once started
 	pthread_cond_t task_ready;
-	pthread_cond_t task_progress; // signals next_deblock_addr has been updated
+	pthread_cond_t task_progress[64]; // signals next_deblock_addr has been updated for each frame
 	pthread_cond_t task_complete; // only waited by the main thread, for a task, a slot or a frame to output
-	uint16_t pending_tasks; // task fields are accessed concurrently from multiple threads, and reset by worker_loop when tasks complete
-	uint16_t busy_tasks; // bitmask for tasks that are either pending or processed in a thread
-	uint16_t ready_tasks;
-	volatile union { uint64_t task_dependencies[16]; u64x2 task_dependencies_v[8]; }; // frames on which each task depends to start
-	union { int8_t taskPics[16]; i8x16 taskPics_v; }; // values of currPic for each task
-	Edge264Task tasks[16];
+	uint32_t pending_tasks; // task fields are accessed concurrently from multiple threads, and reset by worker_loop when tasks complete
+	uint32_t busy_tasks; // bitmask for tasks that are either pending or processed in a thread
+	uint64_t task_dependencies[32]; // frames read by each busy task
+	int8_t taskPics[32]; // values of currPic for each busy task
+	Edge264Task tasks[32];
 	Edge264Settings set;
 	Edge264SeqParameterSet sps[2]; // [view]
 	uint64_t base_views; // static positions of base (vs non-base) slots, lower 32 bits once a SSPS is received
 	Edge264Format format; // kept after an end of stream for the frames still pending
+	uint64_t min_frame_slots; // lowest slots of each view that min_frame_buffers counts, taken first
 	uint64_t log_base_us; // timestamp of decoder initialization
 	const char *sei_indent; // indentation of SEI fields in logs
 	const char *nal_text; // reason for the result of the current NAL, or NULL if obvious
@@ -513,7 +513,7 @@ typedef struct Edge264Decoder {
 	int32_t FrameNums[64]; // signed to be used along FieldOrderCnt in initial reference ordering
 	int64_t FieldOrderCnt[64][2]; // [pic][top/bottom], upper half is poc_msb of the GOP to keep output in increasing order
 	int32_t remaining_mbs[64] __attribute__((aligned(64))); // when 0 all mbs have been decoded yet not deblocked (atomic)
-	union { int32_t next_deblock_addr[64]; i32x4 next_deblock_addr_v[16]; }; // next CurrMbAddr value for which mbB will be deblocked, when INT_MAX the picture is complete (atomic, INT_MAX being set with lock held)
+	int32_t next_deblock_addr[64]; // next CurrMbAddr value for which mbB will be deblocked, when INT_MAX the picture is complete (atomic, INT_MAX being set with lock held)
 	
 	// sequence scope (cleared by end_sequence from hH onward, so keep all scopes below)
 	int8_t hH; // last decoded timestamp hours, 0..23
@@ -530,6 +530,7 @@ typedef struct Edge264Decoder {
 	// access unit scope
 	int64_t frame_top_poc; // POC of the current frame, withheld by get_frame until the frame ends
 	int64_t frame_bottom_poc;
+	int8_t is_avail_signaled; // 0..1, EDGE264_AVAILFRAME was returned since the current frame started, FIXME remove once we have a queue for bumped frames
 	Edge264AccessUnit au;
 } Edge264Decoder;
 
@@ -1416,24 +1417,6 @@ static uint64_t refs_to_mask(Edge264Task *t) {
 	}
 	return m;
 }
-static always_inline uint64_t ready_frames(Edge264Decoder *dec) {
-	i32x4 last = set32(INT_MAX);
-	uint64_t m = 0;
-	for (int i = 0; i < 4; i++) {
-		const i32x4 *v = dec->next_deblock_addr_v + i * 4;
-		m |= (uint64_t)movemask(packs16(packs32(v[0] == last, v[1] == last), packs32(v[2] == last, v[3] == last))) << i * 16;
-	}
-	return m;
-}
-static always_inline unsigned ready_tasks(Edge264Decoder *dec) {
-	uint64_t not_ready = ~ready_frames(dec);
-	unsigned ready = 0;
-	for (unsigned p = dec->pending_tasks; p; p &= p - 1) {
-		int i = __builtin_ctz(p);
-		ready |= ((dec->task_dependencies[i] & not_ready) == 0) << i;
-	}
-	return ready;
-}
 static inline uint64_t dpb_frames(Edge264Decoder *dec, int view) {
 	return (dec->au.next_short_term_frames | dec->au.next_long_term_frames | dec->to_get_frames & ~dec->output_frames) & (dec->base_views ^ -view);
 }
@@ -1441,9 +1424,10 @@ static inline uint64_t unavail_frames(Edge264Decoder *dec) {
 	return dec->prev_short_term_frames | dec->prev_long_term_frames | dec->to_get_frames | dec->output_frames | (uint64_t)(dec->au.spare_frame >= 0) << (dec->au.spare_frame & 63);
 }
 static inline uint64_t r_frames(Edge264Decoder *dec) {
-	u64x2 a = dec->task_dependencies_v[0] | dec->task_dependencies_v[1] | dec->task_dependencies_v[2] | dec->task_dependencies_v[3] |
-	          dec->task_dependencies_v[4] | dec->task_dependencies_v[5] | dec->task_dependencies_v[6] | dec->task_dependencies_v[7];
-	return a[0] | a[1];
+	uint64_t m = 0;
+	for (unsigned b = dec->busy_tasks; b; b &= b - 1)
+		m |= dec->task_dependencies[__builtin_ctz(b)];
+	return m;
 }
 static inline uint64_t w_frames(Edge264Decoder *dec) {
 	uint64_t m = 0;
@@ -1471,7 +1455,7 @@ static always_inline uint64_t get_relative_time_us() {
  * Logging functions
  */
 static const char *ret_to_str(int ret) {
-	static const char *retnames[] = {"0", "NOTSUP", "BADSTREAM", "FULL", "DRAINFORMAT", "NOFRAME", "WOULDBLOCK", "BADPARAM", "NOMEM", "Unknown"};
+	static const char *retnames[] = {"0", "NOTSUP", "BADSTREAM", "AVAILFRAME", "FULL", "NOFRAME", "WOULDBLOCK", "BADPARAM", "NOMEM", "Unknown"};
 	return retnames[minu(ret, 9)];
 }
 static noinline int print_header(Edge264Decoder *dec, int ret) {

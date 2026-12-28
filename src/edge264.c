@@ -17,9 +17,6 @@
  *    _ Fix bunny.264 looping on unavailable buffer in multithreading
  * 	_ add an option to forbid slice threading, to make redundant slices reliable
  * 	_ measure the time it takes to decode each type of slice
- * 	_ initialize next_deblock_idc at context_init rather than task to catch the latest nda value
- * 	_ make tasks start without waiting for availabilities, and wait inside all separate mv parsers
- * 	_ progressively replace waits with per-mb waits
  * 	_ limit n_threads and inferred CPUs to 16
  * 	_ remove taskPic now to remove a source of false sharing
  * 	_ try to improve parallel decoding of frames with disable_deblocking_idc==2
@@ -35,7 +32,6 @@
  * 	_ Create a single worker thread and use it to decode each slice
  * 	_ Add debug output to signal start and end of worker assignment
  * 	_ add an option to store N more frames, to tolerate lags in process scheduling
- * 	_ make reference dependencies be waited in each mb with conditions on minimum values of next_deblock_addr, like ffmpeg does
  * 	_ Windows fallback functions
  * 	_ Switch back convention to never allow CPB past end because of risk of pointer overflow!
  * 	_ Change edge264_test to avoid counting mmap time in benchmark (check if ffmpeg does it too to be fair)

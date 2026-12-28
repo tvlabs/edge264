@@ -515,6 +515,17 @@ static always_inline void decode_direct_temporal_mv_pred(Edge264Context *ctx, un
 }
 
 static noinline void decode_direct_mv_pred(Edge264Context *ctx, unsigned direct_flags) {
+	// wait until the colocated macroblock is decoded
+	int colPic = ctx->t.RefPicList[1][0];
+	const int32_t *progress = &ctx->d->next_deblock_addr[colPic];
+	if (__builtin_expect(__atomic_load_n(progress, __ATOMIC_ACQUIRE) <= ctx->CurrMbAddr, 0)) {
+		assert(ctx->thread_id >= 0);
+		pthread_mutex_lock(&ctx->d->lock);
+		while (__atomic_load_n(progress, __ATOMIC_ACQUIRE) <= ctx->CurrMbAddr && ctx->d->reset_tasks == 0)
+			pthread_cond_wait(&ctx->d->task_progress[colPic], &ctx->d->lock);
+		pthread_mutex_unlock(&ctx->d->lock);
+	}
+	
 	if (ctx->t.direct_spatial_mv_pred_flag) {
 		decode_direct_spatial_mv_pred(ctx, direct_flags);
 	} else {

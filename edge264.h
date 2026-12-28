@@ -47,11 +47,11 @@ extern "C" {
 #define EDGE264_VERSION_MINOR 0
 #define EDGE264_VERSION_PATCH 0
 
-// ordered so codes that consume a NAL are below EDGE264_FULL
+// a NAL is consumed when the code is below EDGE264_FULL
 #define EDGE264_NOTSUP 1
 #define EDGE264_BADSTREAM 2
-#define EDGE264_FULL 3
-#define EDGE264_DRAINFORMAT 4
+#define EDGE264_AVAILFRAME 3
+#define EDGE264_FULL 4
 #define EDGE264_NOFRAME 5
 #define EDGE264_WOULDBLOCK 6 // reserved for later non-blocking calls
 #define EDGE264_BADPARAM 7
@@ -76,7 +76,7 @@ typedef struct Edge264Format {
 	uint8_t chroma_format_idc; // 1 (4:2:0)
 	uint8_t bit_depth; // 8
 	uint8_t reorder_depth; // decoded frames are delayed by this before output
-	uint8_t max_frame_buffers; // 1..64, guaranteed if app gets 1+ frame after each access unit
+	uint8_t min_frame_buffers; // 1..64, buffers needed at least, beyond which alloc_cb may return NULL
 	uint16_t width; // in pixels, after cropping
 	uint16_t height;
 	uint16_t stride_luma; // in bytes, for samples[0]
@@ -108,7 +108,7 @@ typedef struct Edge264Settings {
 	uint8_t n_threads; // 0: auto, 1: decode on calling thread, 2..16: on worker threads
 	uint8_t max_level; // memory limit, e.g. 31: 480p, 32: 720p, 42: 1080p, 52: 4K, 0: no limit
 	uint8_t log_verbosity; // 0: none, 1: NAL results, 2: +SEI, 3: +NAL headers, 4: +macroblocks
-	int8_t min_reorder_depth; // 0..16, lower bound on reorder latency, 0: n_threads, -1: no bound
+	int8_t min_reorder_depth; // -1..16, lower bound on reorder latency, 0: n_threads, -1: none
 	uint8_t reserved[64]; // 0
 } Edge264Settings;
 
@@ -132,9 +132,9 @@ EDGE264_API int edge264_open(Edge264Decoder **pdec, const Edge264Settings *s);
 EDGE264_API int edge264_decode_nal(Edge264Decoder *dec, const uint8_t *buf, size_t size, void *nal_ref, void *frame_ref);
 EDGE264_API int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out);
 EDGE264_API void edge264_discard_frames(Edge264Decoder *dec);
-EDGE264_API void edge264_end_access_unit(Edge264Decoder *dec);
-EDGE264_API void edge264_end_sequence(Edge264Decoder *dec);
-EDGE264_API void edge264_end_stream(Edge264Decoder *dec);
+EDGE264_API int edge264_end_access_unit(Edge264Decoder *dec);
+EDGE264_API int edge264_end_sequence(Edge264Decoder *dec);
+EDGE264_API int edge264_end_stream(Edge264Decoder *dec);
 EDGE264_API void edge264_close(Edge264Decoder **pdec);
 
 #ifdef __cplusplus

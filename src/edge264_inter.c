@@ -1079,6 +1079,18 @@ static void noinline decode_inter(Edge264Context *ctx, int i, int w, int h) {
 	size_t sstride_C = ctx->t.stride[1] >> 1;
 	// printf("CurrMbAddr=%d, i=%d, w=%d, h=%d, x=%d, y=%d, idx=%d, pic=%d\n", ctx->CurrMbAddr, i, w, h, x, y, mb->refIdx[i8x8], mb->refPic[i8x8]);
 	
+	// wait until the last row read and the one below are deblocked, since the latter alters 3 more lines
+	int refPic = mb->refPic[i8x8];
+	const int32_t *progress = &ctx->d->next_deblock_addr[refPic];
+	int until = clip3(1, ctx->t.pic_height_in_mbs, (yInt_Y + h + 21) >> 4) * ctx->t.pic_width_in_mbs;
+	if (__builtin_expect(__atomic_load_n(progress, __ATOMIC_ACQUIRE) < until, 0)) {
+		assert(ctx->thread_id >= 0);
+		pthread_mutex_lock(&ctx->d->lock);
+		while (__atomic_load_n(progress, __ATOMIC_ACQUIRE) < until && ctx->d->reset_tasks == 0)
+			pthread_cond_wait(&ctx->d->task_progress[refPic], &ctx->d->lock);
+		pthread_mutex_unlock(&ctx->d->lock);
+	}
+	
 	// prefetch source data into L3 cache
 	const uint8_t *pref_C = src_C;
 	for (int y = h + 1; y-- > 0; pref_C += sstride_C) {

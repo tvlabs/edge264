@@ -94,6 +94,8 @@ static void join_threads(Edge264Decoder *dec, int n_threads) {
 	dec->shutdown = 1;
 	__atomic_store_n(&dec->reset_tasks, 1, __ATOMIC_RELAXED);
 	pthread_cond_broadcast(&dec->task_ready);
+	for (int i = 0; i < 64; i++)
+		pthread_cond_broadcast(&dec->task_progress[i]);
 	pthread_mutex_unlock(&dec->lock);
 	for (int i = 0; i < n_threads; i++)
 		pthread_join(dec->threads[i], NULL);
@@ -205,7 +207,7 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 	for (int i = 0; i < sizeof(dec->set.reserved); i++)
 		reserved |= dec->set.reserved[i];
 	if (reserved || dec->set.flags & ~EDGE264_SET_NONALCOPY || dec->set.n_threads > 16 ||
-		dec->set.min_reorder_depth > 16 || dec->set.log_verbosity > 4 ||
+		dec->set.min_reorder_depth < -1 || dec->set.min_reorder_depth > 16 || dec->set.log_verbosity > 4 ||
 		(dec->set.alloc_cb != NULL) != (dec->set.free_cb != NULL))
 		return aligned_free(dec), EDGE264_BADPARAM;
 	#ifndef HAS_LOGS
@@ -230,7 +232,6 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 	dec->base_views = UINT64_MAX;
 	dec->frame_top_poc = dec->frame_bottom_poc = INT64_MIN;
 	dec->last_output_poc = INT64_MIN;
-	dec->taskPics_v = set8(-1);
 	
 	// select parser functions based on CPU capabilities and logs mode
 	dec->worker_loop = ADD_VARIANT(edge264_worker_loop);
@@ -302,13 +303,18 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 		#endif
 		dec->set.n_threads = clip3(1, 16, n_cpus);
 	}
+	if (dec->set.min_reorder_depth <= 0)
+		dec->set.min_reorder_depth = dec->set.min_reorder_depth == 0 && dec->set.n_threads > 1 ? dec->set.n_threads : 0;
 	
 	// if multithreading is disabled we are done, otherwise initialize all
 	if (dec->set.n_threads == 1)
 		return *pdec = dec, 0;
 	if (pthread_mutex_init(&dec->lock, NULL) == 0) {
 		if (pthread_cond_init(&dec->task_ready, NULL) == 0) {
-			if (pthread_cond_init(&dec->task_progress, NULL) == 0) {
+			int conds = 0;
+			while (conds < 64 && pthread_cond_init(&dec->task_progress[conds], NULL) == 0)
+				conds++;
+			if (conds == 64) {
 				if (pthread_cond_init(&dec->task_complete, NULL) == 0) {
 					int i = 0;
 					while (i < dec->set.n_threads && pthread_create(&dec->threads[i], NULL, dec->worker_loop, (void *)((uintptr_t)dec + i)) == 0)
@@ -318,8 +324,9 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 					join_threads(dec, i);
 					pthread_cond_destroy(&dec->task_complete);
 				}
-				pthread_cond_destroy(&dec->task_progress);
 			}
+			while (conds-- > 0)
+				pthread_cond_destroy(&dec->task_progress[conds]);
 			pthread_cond_destroy(&dec->task_ready);
 		}
 		pthread_mutex_destroy(&dec->lock);
@@ -331,41 +338,65 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 
 
 
+/**
+ * Returns EDGE264_AVAILFRAME if edge264_get_frame has a frame to output.
+ */
+static int check_avail_frame(Edge264Decoder *dec) {
+	int64_t lowest_poc[2] = {INT64_MAX, INT64_MAX}; // [is_bumped]
+	for (uint64_t o = dec->to_get_frames; o; o &= o - 1) {
+		int pic = __builtin_ctzll(o), is_bumped = dec->output_frames >> pic & 1;
+		if (dec->FieldOrderCnt[pic][0] != dec->frame_top_poc)
+			lowest_poc[is_bumped] = minll(lowest_poc[is_bumped], dec->FieldOrderCnt[pic][0]);
+	}
+	if (dec->is_avail_signaled || lowest_poc[1] >= lowest_poc[0])
+		return 0;
+	dec->is_avail_signaled = 1;
+	return EDGE264_AVAILFRAME;
+}
+
+
+
 // FIXME end_access_unit should call this instead of the opposite for better coverage
-void edge264_end_access_unit(Edge264Decoder *dec) {
+int edge264_end_access_unit(Edge264Decoder *dec) {
 	if (dec == NULL)
-		return;
+		return EDGE264_BADPARAM;
 	if (dec->set.n_threads > 1)
 		pthread_mutex_lock(&dec->lock);
 	end_access_unit(dec);
+	int ret = check_avail_frame(dec);
 	if (dec->set.n_threads > 1)
 		pthread_mutex_unlock(&dec->lock);
+	return ret;
 }
 
 
 
-void edge264_end_sequence(Edge264Decoder *dec) {
+int edge264_end_sequence(Edge264Decoder *dec) {
 	if (dec == NULL)
-		return;
+		return EDGE264_BADPARAM;
 	if (dec->set.n_threads > 1)
 		pthread_mutex_lock(&dec->lock);
 	end_sequence(dec);
+	int ret = check_avail_frame(dec);
 	if (dec->set.n_threads > 1)
 		pthread_mutex_unlock(&dec->lock);
+	return ret;
 }
 
 
 
-void edge264_end_stream(Edge264Decoder *dec) {
+int edge264_end_stream(Edge264Decoder *dec) {
 	if (dec == NULL)
-		return;
+		return EDGE264_BADPARAM;
 	if (dec->set.n_threads > 1)
 		pthread_mutex_lock(&dec->lock);
 	end_sequence(dec);
 	memset(dec->sps, 0, sizeof(dec->sps)); // reverts to 2D
 	memset(dec->PPS, 0, (dec->max_pps_id + 1) * sizeof(*dec->PPS));
+	int ret = check_avail_frame(dec);
 	if (dec->set.n_threads > 1)
 		pthread_mutex_unlock(&dec->lock);
+	return ret;
 }
 
 
@@ -381,12 +412,12 @@ void edge264_discard_frames(Edge264Decoder *dec) {
 		int i = __builtin_ctz(p);
 		if (dec->set.nal_cb != NULL)
 			dec->set.nal_cb(dec->set.nal_ctx, dec->tasks[i].gb.nal_ref, 0);
-		dec->task_dependencies[i] = 0;
-		dec->taskPics[i] = -1;
 	}
 	dec->busy_tasks &= ~dec->pending_tasks;
-	dec->pending_tasks = dec->ready_tasks = 0;
+	dec->pending_tasks = 0;
 	__atomic_store_n(&dec->reset_tasks, 1, __ATOMIC_RELAXED);
+	for (int i = 0; dec->set.n_threads > 1 && i < 64; i++)
+		pthread_cond_broadcast(&dec->task_progress[i]); // no frame will progress anymore
 	dec->to_get_frames = dec->output_frames = 0; // discard all frames rather than outputting them
 	dec->frame_top_poc = INT64_MIN; // and skip end_access_unit
 	end_sequence(dec);
@@ -404,7 +435,8 @@ void edge264_close(Edge264Decoder **pdec) {
 			join_threads(dec, dec->set.n_threads);
 			pthread_mutex_destroy(&dec->lock);
 			pthread_cond_destroy(&dec->task_ready);
-			pthread_cond_destroy(&dec->task_progress);
+			for (int i = 0; i < 64; i++)
+				pthread_cond_destroy(&dec->task_progress[i]);
 			pthread_cond_destroy(&dec->task_complete);
 		}
 		for (int i = 0; i < 64; i++) {
@@ -413,8 +445,8 @@ void edge264_close(Edge264Decoder **pdec) {
 			if (dec->mb_buffers[i] != NULL)
 				aligned_free(dec->mb_buffers[i] - 1);
 		}
-		for (int i = 0; i < 16; i++) {
-			if (dec->set.nal_cb != NULL && dec->pending_tasks & 1 << i) // slices that no worker started
+		for (int i = 0; i < 32; i++) {
+			if (dec->set.nal_cb != NULL && dec->pending_tasks & 1u << i) // slices that no worker started
 				dec->set.nal_cb(dec->set.nal_ctx, dec->tasks[i].gb.nal_ref, 0);
 			aligned_free(dec->tasks[i].nal_copy);
 		}
@@ -477,6 +509,8 @@ int edge264_decode_nal(Edge264Decoder *dec, const uint8_t *buf, size_t size, voi
 	// give back the NAL if it was consumed, unless a task took charge of it
 	if (dec->set.nal_cb != NULL && dec->gb.end != NULL && ret < EDGE264_FULL)
 		dec->set.nal_cb(dec->set.nal_ctx, dec->gb.nal_ref, ret);
+	if (ret == 0)
+		ret = check_avail_frame(dec);
 	if (dec->set.n_threads > 1)
 		pthread_mutex_unlock(&dec->lock);
 	return ret;

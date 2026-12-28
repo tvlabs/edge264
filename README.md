@@ -171,31 +171,36 @@ int main(int argc, char *argv[]) {
 	uint8_t *buf = mmap(NULL, st.st_size, PROT_READ, MAP_SHARED, fd, 0);
 	const uint8_t *nal = buf + 3 + (buf[2] == 0); // skip the [0]001 delimiter
 	const uint8_t *end = buf + st.st_size;
+	size_t size = edge264_find_start_code(nal, end - nal, 0);
 	Edge264Settings s = {.n_threads = 1}; // no worker threads (multithreading is experimental), no logs, auto allocs
 	Edge264Decoder *dec;
 	if (edge264_open(&dec, &s))
 		return 1;
 	Edge264Frame frm;
-	int res;
-	do {
+	int res = 0;
+	while (res < EDGE264_BADPARAM) { // skip unsupported or invalid NALs
 		if (nal < end) {
-			size_t size = edge264_find_start_code(nal, end - nal, 0);
 			res = edge264_decode_nal(dec, nal, size, NULL, NULL);
-			if (res < EDGE264_FULL) // the NAL was consumed
-				nal = size < end - nal ? nal + size + 3 : end;
+			if (res <= EDGE264_AVAILFRAME) { // the NAL was consumed
+				nal += size + 3;
+				size = nal < end ? edge264_find_start_code(nal, end - nal, 0) : 0;
+			}
 		} else {
-			edge264_end_stream(dec); // at the end, makes all remaining frames ready for output
-			res = -1;
+			res = edge264_end_stream(dec); // returns EDGE264_AVAILFRAME until all frames are taken
+			if (res == 0)
+				break;
 		}
-		while (!edge264_get_frame(dec, &frm)) {
-			for (int y = 0; y < frm.fmt.height; y++)
-				write(1, frm.samples[0] + y * frm.fmt.stride_luma, frm.fmt.width);
-			for (int y = 0; y < frm.fmt.height / 2; y++)
-				write(1, frm.samples[1] + y * frm.fmt.stride_chroma, frm.fmt.width / 2);
-			for (int y = 0; y < frm.fmt.height / 2; y++)
-				write(1, frm.samples[2] + y * frm.fmt.stride_chroma, frm.fmt.width / 2);
+		if (res == EDGE264_AVAILFRAME || res == EDGE264_FULL) {
+			if (edge264_get_frame(dec, &frm) == 0) {
+				for (int y = 0; y < frm.fmt.height; y++)
+					write(1, frm.samples[0] + y * frm.fmt.stride_luma, frm.fmt.width);
+				for (int y = 0; y < frm.fmt.height / 2; y++)
+					write(1, frm.samples[1] + y * frm.fmt.stride_chroma, frm.fmt.width / 2);
+				for (int y = 0; y < frm.fmt.height / 2; y++)
+					write(1, frm.samples[2] + y * frm.fmt.stride_chroma, frm.fmt.width / 2);
+			}
 		}
-	} while (res >= 0 && res < EDGE264_BADPARAM); // skip unsupported or invalid NALs
+	}
 	edge264_close(&dec);
 	munmap(buf, st.st_size);
 	close(fd);
@@ -242,8 +247,8 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > typedef struct Edge264Format {
 > 	uint8_t chroma_format_idc; // 1 (4:2:0)
 > 	uint8_t bit_depth; // 8
-> 	uint8_t reorder_depth; // size of the frames reorder buffer
-> 	uint8_t max_frame_buffers; // 1..64, guaranteed if app gets 1+ frame after each access unit
+> 	uint8_t reorder_depth; // decoded frames are delayed by this before output
+> 	uint8_t min_frame_buffers; // 1..64, buffers needed at least, beyond which alloc_cb may return NULL
 > 	uint16_t width; // in pixels, after cropping
 > 	uint16_t height;
 > 	uint16_t stride_luma; // in bytes, for samples[0]
@@ -275,15 +280,15 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > 	uint8_t n_threads; // 0: auto, 1: decode on calling thread, 2..16: on worker threads
 > 	uint8_t max_level; // memory limit, e.g. 31: 480p, 32: 720p, 42: 1080p, 52: 4K, 0: no limit
 > 	uint8_t log_verbosity; // 0: none, 1: NAL results, 2: +SEI, 3: +NAL headers, 4: +macroblocks
-> 	int8_t min_reorder_depth; // 0..16, lower bound on reorder latency, 0: n_threads, -1: no bound
-> 	uint8_t reserved[32]; // 0
+> 	int8_t min_reorder_depth; // -1..16, lower bound on reorder latency, 0: n_threads, -1: none
+> 	uint8_t reserved[64]; // 0
 > } Edge264Settings;
 > ```
 
 > Callbacks:
 > * `nal_cb` gives back each NAL consumed (i.e. when `edge264_decode_nal` returns less than `EDGE264_FULL`), with the result of its decoding in `ret`. With worker threads it may be called from any of them and out of order.
-> * `format_cb` forwards the new frame format whenever it changes after parsing a SPS or Subset SPS. `EDGE264_DRAINFORMAT` may precede it if the new format is incompatible with previously stored frames. `format` is only valid during the call.
-> * `alloc_cb` returns a buffer of `size` bytes (always the `alloc_size` of the last format) aligned on `align` bytes (always 16), without initialization needed, or NULL on failure. The value it stores in `*alloc_ref` (NULL by default) is given back in `Edge264Frame` and to `free_cb`.
+> * `format_cb` forwards the new frame format whenever it changes after parsing a SPS or Subset SPS. `EDGE264_FULL` may precede it until all frames of the previous format are taken. `format` is only valid during the call.
+> * `alloc_cb` returns a buffer of `size` bytes (always the `alloc_size` of the last format) aligned on `align` bytes (always 16), without initialization needed, or NULL on failure. It may return NULL for frames exceeding `min_frame_buffers`, so a pool of this size is enough for any stream. The value it stores in `*alloc_ref` (NULL by default) is given back in `Edge264Frame` and to `free_cb`.
 > * `free_cb` is called once for each buffer, by the first `edge264_decode_nal` or `edge264_get_frame` after it is no longer used by the decoder nor lent, or by `edge264_close`. To keep a frame longer without copying it, hold its buffer with a reference count of your own.
 
 <code>int <b>edge264_decode_nal</b>(dec, buf, size, nal_ref, frame_ref)</code>
@@ -299,10 +304,10 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 > * `0` - success
 > * `EDGE264_NOTSUP` - the NAL uses a feature that edge264 does not support, or an effective level above `max_level`, it was ignored
 > * `EDGE264_BADSTREAM` - the NAL is invalid, it was ignored and its frames are concealed
-> * `EDGE264_FULL` - the decoder holds too many frames: get a frame with `edge264_get_frame`, then resend the same NAL
-> * `EDGE264_DRAINFORMAT` - a frame format change requires draining all frames with `edge264_get_frame` (or skip them with `edge264_discard_frames`), then resend the same NAL
+> * `EDGE264_AVAILFRAME` - success, and `edge264_get_frame` has a frame to output. It is returned at most once for each input frame
+> * `EDGE264_FULL` - the decoder holds too many frames, `alloc_cb` returned NULL above `min_frame_buffers`, or a format change requires draining all frames: get a frame with `edge264_get_frame` then resend the same NAL
 > * `EDGE264_BADPARAM` - `dec == NULL`, `buf == NULL` or `size == 0`
-> * `EDGE264_NOMEM` - `malloc` (or `alloc_cb`) failed, the call had no effect and may be retried
+> * `EDGE264_NOMEM` - `malloc` (or `alloc_cb` at/below `min_frame_buffers`) failed, the call had no effect and may be retried
 
 <code>int <b>edge264_get_frame</b>(dec, out)</code>
 
@@ -343,15 +348,20 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 
 > For use when seeking, discard all stored and pending frames, and interrupt all background processing. It returns without waiting for worker threads, so `nal_cb` may still give back some previous slices later. Parameter sets are kept, so decoding resumes with the next NALs sent.
 
-<code>void <b>edge264_end_access_unit</b>(dec)</code>
+<code>int <b>edge264_end_access_unit</b>(dec)</code>
 
 > Emulates an Access Unit Delimiter NAL: end the current frame, so that a frame needing no reordering is output at once instead of when the next frame starts.
 
-<code>void <b>edge264_end_sequence</b>(dec)</code>
+> Return codes (also for the next two functions):
+> * `0` - success
+> * `EDGE264_AVAILFRAME` - success, and `edge264_get_frame` has a frame to output
+> * `EDGE264_BADPARAM` - `dec == NULL`
 
-> Emulates an End of Sequence NAL: end the current frame and make all remaining frames ready for output. All parameter sets are kept. New NALs may be sent right away, their frames come after.
+<code>int <b>edge264_end_sequence</b>(dec)</code>
 
-<code>void <b>edge264_end_stream</b>(dec)</code>
+> Emulates an End of Sequence NAL: end the current frame and make all remaining frames ready for output. All parameter sets are kept. New NALs may be sent right away, their frames come after. Calling it again returns `EDGE264_AVAILFRAME` until all frames are taken.
+
+<code>int <b>edge264_end_stream</b>(dec)</code>
 
 > Emulates an End of Stream NAL: same as End of Sequence, plus discards all parameter sets (useful with MVC to force reverting to 2D).
 
@@ -365,7 +375,7 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Ca
 
 edge264 carries a goal of experimenting modern programming techniques, to keep pushing performance and robustness as far as possible. These techniques were presented at [FOSDEM'24](https://fosdem.org/2024/schedule/event/fosdem-2024-2931-innovations-in-h-264-avc-software-decoding-architecture-and-optimization-of-a-block-based-video-decoder-to-reach-10-faster-speed-and-3x-code-reduction-over-the-state-of-the-art-/), [FOSDEM'25](https://fosdem.org/2025/schedule/event/fosdem-2025-5455-more-innovations-in-h-264-avc-software-decoding/) and [FOSDEM'26](https://fosdem.org/2026/schedule/event/ADXJMU-innovations-with-yaml-cabac-simd-in-h264-decoding/).
 
-1. [Single header file](src/edge264_internal.h) - It contains all struct definitions, common constants and enums, SIMD aliases, inline functions and macros, and exported functions for each source file. To understand the code base you should look at this file first.
+1. [Single internal header file](src/edge264_internal.h) - It contains all struct definitions, common constants and enums, SIMD aliases, inline functions and macros, and exported functions for each source file. To understand the code base you should look at this file first.
 2. [Code blocks instead of functions](src/edge264_slice.c) - The main decoding loop is a forward pipeline designed as a DAG loosely resembling hardware decoders, with nodes being non-inlined functions and edges being tail calls. It helps share code branches wherever possible, thus reduces code size to help fit in L1 cache.
 3. [Tree branching](src/edge264_intra.c) - Directional intra modes are implemented with a jump table to the leaves of a tree then unconditional jumps down to the trunk. It allows sharing the bottom code among directional modes, to reduce code size.
 4. ~~Global context register - The pointer to the main structure holding context data is assigned to a register when supported by the compiler (GCC).~~ This technique was dropped as Clang eventually reached on-par performance, so there is little incentive to maintain this hack.

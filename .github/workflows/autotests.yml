@@ -1,7 +1,7 @@
 name: Automated tests
 on:
   push:
-    paths-ignore: [".github/workflows/benchmarks.yml", "misc-scripts/**", "tests/gen_avc.py", ".gitignore", "CMakeLists.txt", "LICENSE_BSD.txt", "README.md"]
+    paths-ignore: [".github/workflows/benchmarks.yml", "misc-scripts/**", "tests/gen_avc.py", ".gitignore", "CMakeLists.txt", "LICENSE_BSD.txt", "README.md", "CONTRIBUTING.md"]
       
 jobs:
   x86_64-apple-darwinXX:

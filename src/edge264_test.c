@@ -331,10 +331,10 @@ static int decode_file(const char *name0)
 	uint64_t s0 = 0, s1 = 0, s2 = 0;
 	uint8_t *v0 = map_file(name0, &s0), *v1 = NULL, *v2 = NULL;
 	if (enable_yuv) {
-		v1 = map_file(name1, &s1);
+		v1 = map_file(name1, &s1); // no comparison if missing
 		v2 = map_file(name2, &s2); // may fail for non-MVC streams
 	}
-	int quit = v0 == NULL || enable_yuv && v1 == NULL;
+	int quit = v0 == NULL;
 	conf[0] = v1;
 	conf[1] = v2;
 	const uint8_t *nal = v0;
@@ -440,7 +440,7 @@ int main(int argc, char *argv[])
 	if (help) {
 		printf("Usage: " BOLD "%s [video.264|directory] [-hbdfmpuvVy]" RESET "\n"
 			"Decodes a video or all videos inside a directory (./conformance by default),\n"
-			"comparing their outputs with inferred YUV pairs (.yuv and .1.yuv extensions).\n"
+			"comparing their outputs with inferred YUV pairs (.yuv and .1.yuv extensions) if present.\n"
 			"-h\tprint this help and exit\n"
 			"-b\tbenchmark decoding time and memory usage\n"
 			"-d\tenable display of the videos (requires SDL2)\n"

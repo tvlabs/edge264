@@ -2353,8 +2353,9 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 			sps.fmt.stride_chroma += 8 << (sps.fmt.chroma_format_idc == 3) << (sps.fmt.bit_depth > 8);
 	}
 	
-	if (movemask(set8(profile_idc) == ((u8x16){44, 86, 100, 110, 122, 244})) &&
-		(constraint_set_flags & 1 << 4)) {
+	if (sps.pic_order_cnt_type == 2 || // output order is the decoding order (8.2.1.3)
+		(movemask(set8(profile_idc) == ((u8x16){44, 86, 100, 110, 122, 244})) &&
+		(constraint_set_flags & 1 << 4))) {
 		sps.max_num_reorder_frames = 0;
 		sps.max_dec_frame_buffering = maxs(sps.max_num_ref_frames, 1);
 	} else {

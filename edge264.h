@@ -25,8 +25,8 @@
  * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
-#ifndef edge264_H
-#define edge264_H
+#ifndef EDGE264_H
+#define EDGE264_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -47,26 +47,25 @@ extern "C" {
 #define EDGE264_VERSION_MINOR 0
 #define EDGE264_VERSION_PATCH 0
 
-// a NAL is consumed when the code is below EDGE264_FULL
 #define EDGE264_NOTSUP 1
 #define EDGE264_BADSTREAM 2
 #define EDGE264_AVAILFRAME 3
 #define EDGE264_FULL 4
 #define EDGE264_NOFRAME 5
-#define EDGE264_WOULDBLOCK 6 // reserved for later non-blocking calls
+#define EDGE264_WOULDBLOCK 6
 #define EDGE264_BADPARAM 7
 #define EDGE264_NOMEM 8
 
-#define EDGE264_SET_NONALCOPY (1 << 0) // don't copy frame NALs when nal_cb==NULL (they should be valid until their frame is returned)
+#define EDGE264_SET_NONALCOPY (1 << 0) // don't copy frame NALs when nal_cb==NULL (must thus be valid until their frame is returned)
 
 #define EDGE264_FMT_MVC (1 << 0) // two views, given in samples_mvc
 
-#define EDGE264_FRM_CONCEALED (1 << 0) // some macroblocks were concealed, or a view was missing
-#define EDGE264_FRM_MISSINGREF (1 << 1) // a reference list held a missing frame
+#define EDGE264_FRM_CONCEALED (1 << 0) // some macroblocks were concealed, or a MVC view was missing
+#define EDGE264_FRM_MISSINGREF (1 << 1) // decoded with a missing reference frame
 #define EDGE264_FRM_OUTOFORDER (1 << 2) // output after a frame with a higher display_order
-#define EDGE264_FRM_HASISLICE (1 << 3)
-#define EDGE264_FRM_HASPSLICE (1 << 4)
-#define EDGE264_FRM_HASBSLICE (1 << 5)
+#define EDGE264_FRM_HASISLICE (1 << 3) // one of the input NALs was an I slice
+#define EDGE264_FRM_HASPSLICE (1 << 4) // one of the input NALs was a P slice
+#define EDGE264_FRM_HASBSLICE (1 << 5) // one of the input NALs was a B slice
 #define EDGE264_FRM_INTERLACED (1 << 6) // top and bottom fields have different POCs
 #define EDGE264_FRM_TOPFIELDFIRST (1 << 7) // with INTERLACED, the top field comes first
 
@@ -75,8 +74,8 @@ typedef struct Edge264Decoder Edge264Decoder;
 typedef struct Edge264Format {
 	uint8_t chroma_format_idc; // 1 (4:2:0)
 	uint8_t bit_depth; // 8
-	uint8_t reorder_depth; // decoded frames are delayed by this before output
-	uint8_t min_frame_buffers; // 1..64, buffers needed at least, beyond which alloc_cb may return NULL
+	uint8_t reorder_depth; // 0..16, number of frames retained in reorder buffer before output
+	uint8_t min_frame_buffers; // 1..64, allocator must allow that many to support smooth playback, and may return NULL beyond
 	uint16_t width; // in pixels, after cropping
 	uint16_t height;
 	uint16_t stride_luma; // in bytes, for samples[0]
@@ -95,20 +94,19 @@ typedef void (*Edge264FreeCb)(void *alloc_ctx, void *ptr, void *alloc_ref);
 
 typedef struct Edge264Settings {
 	Edge264LogCb log_cb; // receives one YAML block per NAL/SEI/macroblock
-	                     // called from main thread except slice timings and macroblocks in multithreading
 	void *log_ctx;
-	Edge264NalCb nal_cb; // gives back each NAL consumed, maybe from a worker thread (NULL: NALs are copied for workers)
+	Edge264NalCb nal_cb; // gives back each NAL consumed (NULL: internal copies when NONALCOPY is not set)
 	void *nal_ctx;
-	Edge264FormatCb format_cb; // called on main thread when the format changes, before allocating frames with it
+	Edge264FormatCb format_cb; // called from a SPS when the format of future frames changes
 	void *format_ctx;
-	Edge264AllocCb alloc_cb; // called on main thread to request a samples buffer for each frame (NULL: internal)
-	Edge264FreeCb free_cb; // called on main thread to give back a samples buffer
+	Edge264AllocCb alloc_cb; // allocates a samples buffer for each new frame (NULL: internal)
+	Edge264FreeCb free_cb; // gets back an unused samples buffer
 	void *alloc_ctx;
 	uint32_t flags; // EDGE264_SET_* flags
 	uint8_t n_threads; // 0: auto, 1: decode on calling thread, 2..16: on worker threads
-	uint8_t max_level; // memory limit, e.g. 31: 480p, 32: 720p, 42: 1080p, 52: 4K, 0: no limit
+	uint8_t max_level; // memory limit in 0..62 (see https://en.wikipedia.org/wiki/H.264#Levels), 0: none, 31: 480p, 42: 1080p, 52: 4K
 	uint8_t log_verbosity; // 0: none, 1: NAL results, 2: +SEI, 3: +NAL headers, 4: +macroblocks
-	int8_t min_reorder_depth; // -1..16, lower bound on reorder latency, 0: scales with n_threads, -1: none
+	int8_t min_reorder_depth; // allow increasing reorder latency, -1: nope, 0: scale with n_threads, 1..16: fixed floor
 	uint8_t reserved[64]; // 0
 } Edge264Settings;
 

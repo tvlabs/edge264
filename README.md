@@ -14,10 +14,10 @@ It grew up as a research effort on new software engineering practices, and is no
 # Why edge264
 
 * **Fast:** SIMD code for x86, ARM and WebAssembly, and frames decoded in parallel on all cores.
-* **Small:** about 12,400 lines of C and 120 KB of machine code (on ARM64, without logs), no dependencies.
+* **Small:** about 12,400 lines of C, compiled to a 180 KB library (on ARM64, without logs), no dependencies.
 * **3D ready:** decodes both views of MVC streams (Stereo High profile), as used by Blu-ray 3D.
 * **Easy to integrate:** one header with 11 functions, optional callbacks for memory, logs and format changes.
-* **Tested:** same output as the reference decoder on all supported conformance streams, and extensive checks on corner cases.
+* **Tested:** matches the reference decoder on all supported conformance streams, and checks many corner cases.
 * **Constantly improving:** it experiments with new programming techniques to keep pushing performance and robustness (see [FOSDEM'24](https://fosdem.org/2024/schedule/event/fosdem-2024-2931-innovations-in-h-264-avc-software-decoding-architecture-and-optimization-of-a-block-based-video-decoder-to-reach-10-faster-speed-and-3x-code-reduction-over-the-state-of-the-art-/), [FOSDEM'25](https://fosdem.org/2025/schedule/event/fosdem-2025-5455-more-innovations-in-h-264-avc-software-decoding/) and [FOSDEM'26](https://fosdem.org/2026/schedule/event/ADXJMU-innovations-with-yaml-cabac-simd-in-h264-decoding/)).
 
 Use a hardware decoder on your device if it already covers your needs.
@@ -66,7 +66,7 @@ Build the library and its test program, then play a video (display requires SDL2
 git clone https://github.com/tvlabs/edge264.git && cd edge264
 make
 ffmpeg -i vid.mp4 -vcodec copy -bsf h264_mp4toannexb -an vid.264 # converts from MP4 format
-./edge264_test -d vid.264 # replace -d with -b to benchmark, or --help to list all options
+./edge264_test -d vid.264 # replace -b to benchmark, or --help to list all options
 ```
 
 
@@ -74,7 +74,7 @@ ffmpeg -i vid.mp4 -vcodec copy -bsf h264_mp4toannexb -an vid.264 # converts from
 
 ```sh
 make
-make conformance # optional, download the conformance streams (~270 MB) to include them in the tests
+make conformance # optional, download the conformance streams (~270 MB) for the tests
 make check # optional, run all tests (takes a few seconds)
 ```
 
@@ -130,45 +130,45 @@ Here is a complete example that opens an input file in Annex B byte stream forma
 #include "edge264.h"
 
 int main(int argc, char *argv[]) {
-	int fd = open(argv[1], O_RDONLY);
-	struct stat st;
-	fstat(fd, &st);
-	uint8_t *buf = mmap(NULL, st.st_size, PROT_READ, MAP_SHARED, fd, 0);
-	const uint8_t *nal = buf + 3 + (buf[2] == 0); // skip the [0]001 delimiter
-	const uint8_t *end = buf + st.st_size;
-	size_t size = edge264_find_start_code(nal, end - nal, 0);
-	Edge264Decoder *dec;
-	if (edge264_open(&dec, NULL)) // default settings: two worker threads per core, no logs, auto allocs
-		return 1;
-	Edge264Frame frm;
-	int res = 0;
-	while (res != EDGE264_BADPARAM && res != EDGE264_NOMEM) { // skip unsupported or invalid NALs
-		if (nal < end) {
-			res = edge264_decode_nal(dec, nal, size, NULL, NULL);
-			if (res <= EDGE264_AVAILFRAME) { // the NAL was consumed
-				nal += size + 3;
-				size = nal < end ? edge264_find_start_code(nal, end - nal, 0) : 0;
-			}
-		} else {
-			res = edge264_end_stream(dec); // returns EDGE264_AVAILFRAME until all frames are taken
-			if (res == 0)
-				break;
-		}
-		if (res == EDGE264_AVAILFRAME || res == EDGE264_FULL) {
-			if (edge264_get_frame(dec, &frm) == 0) {
-				for (int y = 0; y < frm.fmt.height; y++)
-					write(1, frm.samples[0] + y * frm.fmt.stride_luma, frm.fmt.width);
-				for (int y = 0; y < frm.fmt.height / 2; y++)
-					write(1, frm.samples[1] + y * frm.fmt.stride_chroma, frm.fmt.width / 2);
-				for (int y = 0; y < frm.fmt.height / 2; y++)
-					write(1, frm.samples[2] + y * frm.fmt.stride_chroma, frm.fmt.width / 2);
-			}
-		}
-	}
-	edge264_close(&dec);
-	munmap(buf, st.st_size);
-	close(fd);
-	return 0;
+    int fd = open(argv[1], O_RDONLY);
+    struct stat st;
+    fstat(fd, &st);
+    uint8_t *buf = mmap(NULL, st.st_size, PROT_READ, MAP_SHARED, fd, 0);
+    const uint8_t *nal = buf + 3 + (buf[2] == 0); // skip the [0]001 delimiter
+    const uint8_t *end = buf + st.st_size;
+    size_t size = edge264_find_start_code(nal, end - nal, 0);
+    Edge264Decoder *dec;
+    if (edge264_open(&dec, NULL)) // default settings: multithreaded, no logs, auto allocs
+        return 1;
+    Edge264Frame frm;
+    int res = 0;
+    while (res != EDGE264_BADPARAM && res != EDGE264_NOMEM) {
+        if (nal < end) {
+            res = edge264_decode_nal(dec, nal, size, NULL, NULL);
+            if (res <= EDGE264_AVAILFRAME) { // the NAL was consumed
+                nal += size + 3;
+                size = nal < end ? edge264_find_start_code(nal, end - nal, 0) : 0;
+            }
+        } else {
+            res = edge264_end_stream(dec); // returns EDGE264_AVAILFRAME until all frames are taken
+            if (res == 0)
+                break;
+        }
+        if (res == EDGE264_AVAILFRAME || res == EDGE264_FULL) {
+            if (edge264_get_frame(dec, &frm) == 0) {
+                for (int y = 0; y < frm.fmt.height; y++)
+                    write(1, frm.samples[0] + y * frm.fmt.stride_luma, frm.fmt.width);
+                for (int y = 0; y < frm.fmt.height / 2; y++)
+                    write(1, frm.samples[1] + y * frm.fmt.stride_chroma, frm.fmt.width / 2);
+                for (int y = 0; y < frm.fmt.height / 2; y++)
+                    write(1, frm.samples[2] + y * frm.fmt.stride_chroma, frm.fmt.width / 2);
+            }
+        }
+    }
+    edge264_close(&dec);
+    munmap(buf, st.st_size);
+    close(fd);
+    return 0;
 }
 ```
 
@@ -378,7 +378,10 @@ typedef struct Edge264Frame {
 
 > Emulates an End of Sequence NAL. All parameter sets are kept. New NALs may be sent right away, their frames come after. Calling it again returns `EDGE264_AVAILFRAME` until all frames are taken.
 
-> Return codes are the same as `edge264_end_access_unit`.
+> Return codes:
+> * `0` - success
+> * `EDGE264_AVAILFRAME` - success, and a frame is ready for output
+> * `EDGE264_BADPARAM` - `dec == NULL`
 
 </details>
 
@@ -387,7 +390,10 @@ typedef struct Edge264Frame {
 
 > Emulates an End of Stream NAL, useful with MVC to force reverting to 2D.
 
-> Return codes are the same as `edge264_end_access_unit`.
+> Return codes:
+> * `0` - success
+> * `EDGE264_AVAILFRAME` - success, and a frame is ready for output
+> * `EDGE264_BADPARAM` - `dec == NULL`
 
 </details>
 
@@ -470,4 +476,4 @@ Thanks to Celticom / TVLabs for hosting the initial bootstrapping of this work a
 
 # License
 
-edge264 is distributed under the [BSD 3-Clause license](LICENSE_BSD.txt). It gives no rights on patents that may still apply to H.264 in your country.
+edge264 is distributed under the [BSD 3-Clause license](LICENSE_BSD.txt). It gives no rights on patents that may still apply to H.264 in your country ([patents status](https://meta.wikimedia.org/wiki/Have_the_patents_for_H.264_MPEG-4_AVC_expired_yet%3F)).

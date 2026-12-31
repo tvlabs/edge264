@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-from functools import reduce
 from os import path
 import re
 import sys
@@ -16,9 +15,6 @@ Loader.add_constructor("!template", lambda loader, node: Template(loader.constru
 
 def map_dicts(list_of_dicts):
 	return map(lambda d: SimpleNamespace(**d), list_of_dicts)
-
-def ctz(v):
-	return (v & -v).bit_length() - 1
 
 def gen_ue(bits, v):
 	v += 1
@@ -208,7 +204,7 @@ def gen_slice_layer_without_partitioning(bits, f, slice):
 				for mmco in map_dicts(slice.memory_management_control_operations):
 					bits = gen_ue(bits, mmco.mmco)
 					if "sref" in vars(mmco):
-						bits = gen_ue(bits, -mmco.sref)
+						bits = gen_ue(bits, slice.frame_num["absolute"] - 1 - mmco.sref) # difference_of_pic_nums_minus1
 					if "lref" in vars(mmco):
 						bits = gen_ue(bits, mmco.lref)
 				bits = bits << 1 | 1 # memory_management_control_operation == 0
@@ -230,17 +226,24 @@ def gen_slice_layer_without_partitioning(bits, f, slice):
 
 def gen_sei(bits, f, nal):
 	for sei in map_dicts(nal.sei_messages or []):
-		bits = bits << (sei.sei_type // 255 * 8) | ((1 << (sei.sei_type // 255 * 8)) - 1)
-		bits = bits << 8 | (sei.sei_type % 255)
+		bits = bits << (sei.seiType // 255 * 8) | ((1 << (sei.seiType // 255 * 8)) - 1)
+		bits = bits << 8 | (sei.seiType % 255)
 		payload = 1
-		if sei.sei_type == 0:
-			payload = payload << 1 | 1 # seq_parameter_set_id
+		if "payload" in vars(sei):
+			payload = int("1" + sei.payload, 16)
+		elif sei.seiType == 0:
+			payload = gen_ue(payload, vars(sei).get("seq_parameter_set_id", 0))
 			for cpb in map_dicts(vars(sei).get("nal_hrd_cpbs") or []):
-				payload = payload << sei.delay_bits | cpb.initial_cpb_removal_delay
-				payload = payload << sei.delay_bits | cpb.initial_cpb_removal_delay_offset
+				payload = payload << sei.initial_cpb_removal_delay_length | cpb.initial_cpb_removal_delay
+				payload = payload << sei.initial_cpb_removal_delay_length | cpb.initial_cpb_removal_delay_offset
 			for cpb in map_dicts(vars(sei).get("vcl_hrd_cpbs") or []):
-				payload = payload << sei.delay_bits | cpb.initial_cpb_removal_delay
-				payload = payload << sei.delay_bits | cpb.initial_cpb_removal_delay_offset
+				payload = payload << sei.initial_cpb_removal_delay_length | cpb.initial_cpb_removal_delay
+				payload = payload << sei.initial_cpb_removal_delay_length | cpb.initial_cpb_removal_delay_offset
+		elif sei.seiType == 6:
+			payload = gen_ue(payload, sei.recovery_frame_cnt)
+			payload = payload << 1 | sei.exact_match_flag
+			payload = payload << 1 | sei.broken_link_flag
+			payload = payload << 2 | sei.changing_slice_group_idc
 		num = payload.bit_length() - 1
 		payloadSize = (num + 7) // 8
 		bits = bits << (payloadSize // 255 * 8) | ((1 << (payloadSize // 255 * 8)) - 1)
@@ -254,13 +257,11 @@ def gen_sei(bits, f, nal):
 
 def gen_hrd_parameters(bits, hrd):
 	bits = gen_ue(bits, len(hrd.cpbs) - 1)
-	bit_rate_scale = min(ctz(reduce(lambda a, b: a | b, (cpb["bit_rate"] for cpb in hrd.cpbs))) - 6, 15)
-	cpb_size_scale = min(ctz(reduce(lambda a, b: a | b, (cpb["size"] for cpb in hrd.cpbs))) - 4, 15)
-	bits = bits << 4 | bit_rate_scale
-	bits = bits << 4 | cpb_size_scale
+	bits = bits << 4 | hrd.bit_rate_scale
+	bits = bits << 4 | hrd.cpb_size_scale
 	for cpb in map_dicts(hrd.cpbs):
-		bits = gen_ue(bits, (cpb.bit_rate >> 6 >> bit_rate_scale) - 1)
-		bits = gen_ue(bits, (cpb.size >> 4 >> cpb_size_scale) - 1)
+		bits = gen_ue(bits, (cpb.BitRate >> 6 >> hrd.bit_rate_scale) - 1)
+		bits = gen_ue(bits, (cpb.CpbSize >> 4 >> hrd.cpb_size_scale) - 1)
 		bits = bits << 1 | cpb.cbr_flag
 	bits = bits << 5 | hrd.initial_cpb_removal_delay_length - 1
 	bits = bits << 5 | hrd.cpb_removal_delay_length - 1
@@ -269,14 +270,14 @@ def gen_hrd_parameters(bits, hrd):
 	return bits
 
 def gen_vui_parameters(bits, sps, vui):
-	bits = bits << 1 | int("aspect_ratio" in vars(vui))
-	if "aspect_ratio" in vars(vui):
-		bits = bits << 8 | vui.aspect_ratio["idc"]
-		if vui.aspect_ratio["idc"] == 255:
-			bits = bits << 16 | vui.aspect_ratio["width"]
-			bits = bits << 16 | vui.aspect_ratio["height"]
-	bits = bits << 1 | min(vui.overscan_appropriate_flag + 1, 1)
-	if vui.overscan_appropriate_flag >= 0:
+	bits = bits << 1 | int("aspect_ratio_idc" in vars(vui))
+	if "aspect_ratio_idc" in vars(vui):
+		bits = bits << 8 | vui.aspect_ratio_idc
+		if vui.aspect_ratio_idc == 255:
+			bits = bits << 16 | vui.sar_width
+			bits = bits << 16 | vui.sar_height
+	bits = bits << 1 | int("overscan_appropriate_flag" in vars(vui))
+	if "overscan_appropriate_flag" in vars(vui):
 		bits = bits << 1 | vui.overscan_appropriate_flag
 	bits = bits << 1 | int("video_format" in vars(vui))
 	if "video_format" in vars(vui):
@@ -287,10 +288,10 @@ def gen_vui_parameters(bits, sps, vui):
 			bits = bits << 8 | vui.colour_primaries
 			bits = bits << 8 | vui.transfer_characteristics
 			bits = bits << 8 | vui.matrix_coefficients
-	bits = bits << 1 | int("chroma_sample_loc" in vars(vui))
-	if "chroma_sample_loc" in vars(vui):
-		bits = gen_ue(bits, vui.chroma_sample_loc["top"])
-		bits = gen_ue(bits, vui.chroma_sample_loc["bottom"])
+	bits = bits << 1 | int("chroma_sample_loc_type" in vars(vui))
+	if "chroma_sample_loc_type" in vars(vui):
+		bits = gen_ue(bits, vui.chroma_sample_loc_type["top_field"])
+		bits = gen_ue(bits, vui.chroma_sample_loc_type["bottom_field"])
 	bits = bits << 1 | int("num_units_in_tick" in vars(vui))
 	if "num_units_in_tick" in vars(vui):
 		bits = bits << 32 | vui.num_units_in_tick
@@ -308,10 +309,10 @@ def gen_vui_parameters(bits, sps, vui):
 	bits = bits << 1 | int("motion_vectors_over_pic_boundaries_flag" in vars(vui))
 	if "motion_vectors_over_pic_boundaries_flag" in vars(vui):
 		bits = bits << 1 | vui.motion_vectors_over_pic_boundaries_flag
-		PicSizeInMbs = sps.pic_size_in_mbs["width"] * sps.pic_size_in_mbs["height"]
+		PicSizeInMbs = sps.pic_width_in_mbs * sps.pic_height_in_map_units * (2 - sps.frame_mbs_only_flag)
 		RawMbBits = 256 * sps.bit_depth["luma"] + (64 << sps.chroma_format_idc & ~64) * sps.bit_depth["chroma"]
-		bits = gen_ue(bits, (PicSizeInMbs * RawMbBits) // vui.max_bytes_per_pic // 8 if "max_bytes_per_pic" in vars(vui) else 0)
-		bits = gen_ue(bits, (128 + RawMbBits) // vui.max_bits_per_mb if "max_bits_per_mb" in vars(vui) else 0)
+		bits = gen_ue(bits, (PicSizeInMbs * RawMbBits) // vui.MaxBytesPerPic // 8 if "MaxBytesPerPic" in vars(vui) else 0)
+		bits = gen_ue(bits, (128 + RawMbBits) // vui.MaxBitsPerMb if "MaxBitsPerMb" in vars(vui) else 0)
 		bits = gen_ue(bits, vui.log2_max_mv_length_horizontal)
 		bits = gen_ue(bits, vui.log2_max_mv_length_vertical)
 		bits = gen_ue(bits, vui.max_num_reorder_frames)
@@ -321,8 +322,8 @@ def gen_vui_parameters(bits, sps, vui):
 def gen_seq_parameter_set(bits, f, sps):
 	bits = bits << 8 | sps.profile_idc
 	bits = bits << 8 | sum(f << (7 - i) for i, f in enumerate(sps.constraint_set_flags))
-	bits = bits << 8 | round(sps.level_idc * 10)
-	bits = bits << 1 | 1 # seq_parameter_set_id
+	bits = bits << 8 | sps.level_idc
+	bits = gen_ue(bits, vars(sps).get("seq_parameter_set_id", 0))
 	if sps.profile_idc in (100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135):
 		bits = gen_ue(bits, sps.chroma_format_idc)
 		if sps.chroma_format_idc == 3:
@@ -344,13 +345,13 @@ def gen_seq_parameter_set(bits, f, sps):
 		bits = bits << 1 | sps.delta_pic_order_always_zero_flag
 		bits = gen_se(bits, sps.offset_for_non_ref_pic)
 		bits = gen_se(bits, sps.offset_for_top_to_bottom_field)
-		bits = gen_ue(bits, len(sps.offsets_for_ref_frames))
-		for offset in sps.offsets_for_ref_frames:
+		bits = gen_ue(bits, len(sps.offset_for_ref_frame))
+		for offset in sps.offset_for_ref_frame:
 			bits = gen_se(bits, offset)
 	bits = gen_ue(bits, sps.max_num_ref_frames)
 	bits = bits << 1 | sps.gaps_in_frame_num_value_allowed_flag
-	bits = gen_ue(bits, sps.pic_size_in_mbs["width"] - 1)
-	bits = gen_ue(bits, (sps.pic_size_in_mbs["height"] >> (1 - sps.frame_mbs_only_flag)) - 1)
+	bits = gen_ue(bits, sps.pic_width_in_mbs - 1)
+	bits = gen_ue(bits, sps.pic_height_in_map_units - 1)
 	bits = bits << 1 | sps.frame_mbs_only_flag
 	if not sps.frame_mbs_only_flag:
 		bits = bits << 1 | sps.mb_adaptive_frame_field_flag
@@ -372,7 +373,7 @@ def gen_seq_parameter_set(bits, f, sps):
 
 def gen_pic_parameter_set(bits, f, pps):
 	bits = gen_ue(bits, pps.pic_parameter_set_id)
-	bits = bits << 1 | 1 # seq_parameter_set_id
+	bits = gen_ue(bits, vars(pps).get("seq_parameter_set_id", 0))
 	bits = bits << 1 | pps.entropy_coding_mode_flag
 	bits = bits << 1 | pps.bottom_field_pic_order_in_frame_present_flag
 	bits = bits << 1 | 1 # num_slice_groups
@@ -381,7 +382,7 @@ def gen_pic_parameter_set(bits, f, pps):
 	bits = bits << 1 | pps.weighted_pred_flag
 	bits = bits << 2 | pps.weighted_bipred_idc
 	bits = gen_se(bits, pps.pic_init_qp - 26)
-	bits = bits << 1 | 1 # pic_init_qs
+	bits = gen_se(bits, vars(pps).get("pic_init_qs", 26) - 26)
 	bits = gen_se(bits, pps.chroma_qp_index_offset)
 	bits = bits << 1 | pps.deblocking_filter_control_present_flag
 	bits = bits << 1 | pps.constrained_intra_pred_flag
@@ -418,27 +419,27 @@ def gen_prefix_nal_unit(bits, f, nal):
 
 
 
-def gen_mvc_vui_parameters_extension(bits, ssps, vui):
-	bits = gen_ue(bits, len(vui.vui_mvc_operation_points) - 1)
-	for op in map_dicts(vui.vui_mvc_operation_points):
+def gen_mvc_vui_parameters_extension(bits, ssps):
+	bits = gen_ue(bits, len(ssps.mvc_vui_parameters) - 1)
+	for op in map_dicts(ssps.mvc_vui_parameters):
 		bits = bits << 3 | op.temporal_id
-		bits = gen_ue(bits, len(op.target_views) - 1)
-		for view_id in op.target_views:
+		bits = gen_ue(bits, len(op.view_id) - 1)
+		for view_id in op.view_id:
 			bits = gen_ue(bits, view_id)
-		bits = bits << 1 | int("num_units_in_tick" in vars(vui))
-		if "num_units_in_tick" in vars(vui):
-			bits = bits << 32 | vui.num_units_in_tick
-			bits = bits << 32 | vui.time_scale
-			bits = bits << 1 | vui.fixed_frame_rate_flag
-		bits = bits << 1 | int("nal_hrd_parameters" in vars(vui))
-		if "nal_hrd_parameters" in vars(vui):
-			bits = gen_hrd_parameters(bits, SimpleNamespace(**vui.nal_hrd_parameters))
-		bits = bits << 1 | int("vcl_hrd_parameters" in vars(vui))
-		if "vcl_hrd_parameters" in vars(vui):
-			bits = gen_hrd_parameters(bits, SimpleNamespace(**vui.vcl_hrd_parameters))
-		if "nal_hrd_parameters" in vars(vui) or "vcl_hrd_parameters" in vars(vui):
-			bits = bits << 1 | vui.low_delay_hrd_flag
-		bits = bits << 1 | vui.pic_struct_present_flag
+		bits = bits << 1 | int("num_units_in_tick" in vars(op))
+		if "num_units_in_tick" in vars(op):
+			bits = bits << 32 | op.num_units_in_tick
+			bits = bits << 32 | op.time_scale
+			bits = bits << 1 | op.fixed_frame_rate_flag
+		bits = bits << 1 | int("nal_hrd_parameters" in vars(op))
+		if "nal_hrd_parameters" in vars(op):
+			bits = gen_hrd_parameters(bits, SimpleNamespace(**op.nal_hrd_parameters))
+		bits = bits << 1 | int("vcl_hrd_parameters" in vars(op))
+		if "vcl_hrd_parameters" in vars(op):
+			bits = gen_hrd_parameters(bits, SimpleNamespace(**op.vcl_hrd_parameters))
+		if "nal_hrd_parameters" in vars(op) or "vcl_hrd_parameters" in vars(op):
+			bits = bits << 1 | op.low_delay_hrd_flag
+		bits = bits << 1 | op.pic_struct_present_flag
 	return bits
 
 def gen_subset_seq_parameter_set(bits, f, ssps):
@@ -446,33 +447,25 @@ def gen_subset_seq_parameter_set(bits, f, ssps):
 	if ssps.profile_idc in (118, 128, 134):
 		bits = bits << 1 | 1 # bit_equal_to_one
 		bits = gen_ue(bits, 1) # num_views_minus1
-		bits = gen_ue(bits, ssps.view_ids[0])
-		bits = gen_ue(bits, ssps.view_ids[1])
-		bits = gen_ue(bits, ssps.num_anchor_refs["l0"])
-		if ssps.num_anchor_refs["l0"]:
-			bits = gen_ue(bits, ssps.view_ids[0])
-		bits = gen_ue(bits, ssps.num_anchor_refs["l1"])
-		if ssps.num_anchor_refs["l1"]:
-			bits = gen_ue(bits, ssps.view_ids[0])
-		bits = gen_ue(bits, ssps.num_non_anchor_refs["l0"])
-		if ssps.num_non_anchor_refs["l0"]:
-			bits = gen_ue(bits, ssps.view_ids[0])
-		bits = gen_ue(bits, ssps.num_non_anchor_refs["l1"])
-		if ssps.num_non_anchor_refs["l1"]:
-			bits = gen_ue(bits, ssps.view_ids[0])
+		bits = gen_ue(bits, ssps.view_id[0])
+		bits = gen_ue(bits, ssps.view_id[1])
+		for refs in (ssps.anchor_ref["l0"], ssps.anchor_ref["l1"], ssps.non_anchor_ref["l0"], ssps.non_anchor_ref["l1"]):
+			bits = gen_ue(bits, len(refs))
+			for view_id in refs:
+				bits = gen_ue(bits, view_id)
 		bits = gen_ue(bits, len(ssps.level_values_signalled) - 1)
 		for level in map_dicts(ssps.level_values_signalled):
-			bits = bits << 8 | round(level.idc * 10)
-			bits = gen_ue(bits, len(level.operation_points) - 1)
-			for op in map_dicts(level.operation_points):
+			bits = bits << 8 | level.level_idc
+			bits = gen_ue(bits, len(level.applicable_ops) - 1)
+			for op in map_dicts(level.applicable_ops):
 				bits = bits << 3 | op.temporal_id
-				bits = gen_ue(bits, len(op.target_views) - 1)
-				for view_id in op.target_views:
+				bits = gen_ue(bits, len(op.target_view_id) - 1)
+				for view_id in op.target_view_id:
 					bits = gen_ue(bits, view_id)
 				bits = gen_ue(bits, op.num_views - 1)
 		bits = bits << 1 | int("mvc_vui_parameters" in vars(ssps))
 		if "mvc_vui_parameters" in vars(ssps):
-			bits = gen_mvc_vui_parameters_extension(bits, ssps, ssps.mvc_vui_parameters)
+			bits = gen_mvc_vui_parameters_extension(bits, ssps)
 	bits = bits << 1 # additional_extension2_flag
 	return bits
 

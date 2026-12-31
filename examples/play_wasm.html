@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<!--
+Plays a raw H.264 file (Annex B) in a web page, using edge264 compiled to
+WebAssembly. It shows how to call the library from JavaScript, and display its
+frames in a canvas.
+
+To test it with the Emscripten SDK, from the root of the repository:
+  emmake make BUILDTOOLS=no
+  emrun --serve_root . examples/play_wasm.html
+then select a file from conformance/ (see make conformance), or convert one with:
+  ffmpeg -i video.mp4 -an -c:v copy -bsf:v h264_mp4toannexb video.264
+
+Threads require the page to be cross-origin isolated, which emrun takes care of.
+Other servers must send these HTTP headers:
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+
+Waiting for frames blocks the page for short times, an application should rather
+call the library from a Web Worker.
+-->
+<meta charset="utf-8">
+<title>edge264</title>
+<input type="file" id="file" disabled>
+<label><input type="number" id="fps" value="25" min="1"> frames per second</label>
+<p id="status">Loading...</p>
+<canvas id="canvas" style="max-width: 100%"></canvas>
+
+<script>
+const [AVAILFRAME, FULL] = [3, 4]; // EDGE264_* codes
+const status = document.getElementById("status");
+const canvas = document.getElementById("canvas");
+let playing = Promise.resolve(); // until the current video ends
+let stop = false; // ends it early
+
+// views of the memory shared with WebAssembly, to create again after each call since it may grow
+const bytes = (ptr, size) => new Uint8Array(wasmMemory.buffer, ptr, size);
+const fields = ptr => new DataView(wasmMemory.buffer, ptr);
+
+// decode a file, giving one frame each time the caller asks for it
+function* decode(file) {
+	const buf = _malloc(file.length), pdec = _malloc(4), frm = _malloc(136); // sizeof(Edge264Frame)
+	bytes(buf, file.length).set(file);
+	if (_edge264_open(pdec, 0))
+		throw "Cannot open decoder";
+	const dec = fields(pdec).getUint32(0, true);
+	try {
+		const end = buf + file.length;
+		let nal = buf + _edge264_find_start_code(buf, file.length, 0) + 3;
+		let size = nal < end ? _edge264_find_start_code(nal, end - nal, 0) : 0;
+		while (true) {
+			let res;
+			if (nal < end) {
+				res = _edge264_decode_nal(dec, nal, size, 0, 0n); // uint64_t arguments are BigInts
+				if (res <= AVAILFRAME) { // the NAL was consumed
+					nal += size + 3;
+					size = nal < end ? _edge264_find_start_code(nal, end - nal, 0) : 0;
+				}
+			} else {
+				res = _edge264_end_stream(dec); // returns AVAILFRAME until all frames are taken
+				if (res == 0)
+					break;
+			}
+			if ((res == AVAILFRAME || res == FULL) && _edge264_get_frame(dec, frm) == 0)
+				yield convert(frm);
+		}
+	} finally { // also run when the caller stops early
+		_edge264_close(pdec);
+		_free(buf);
+		_free(pdec);
+		_free(frm);
+	}
+}
+
+// copy an Edge264Frame to a VideoFrame, which does not support interleaved rows of Cb and Cr
+function convert(frm) {
+	const f = fields(frm); // offsets below are those of a 32-bit CPU
+	if (f.getUint8(56) != 1 || f.getUint8(57) != 8) // chroma_format_idc, bit_depth
+		throw "Only 4:2:0 videos of 8 bits are supported";
+	const samples = [16, 20, 24].map(offset => f.getUint32(offset, true));
+	const [width, height, strideY, strideC] = [60, 62, 64, 66].map(offset => f.getUint16(offset, true));
+	const i420 = new Uint8Array(width * height * 3 / 2);
+	for (let i = 0, pos = 0; i < 3; i++) {
+		const w = i ? width / 2 : width, h = i ? height / 2 : height, stride = i ? strideC : strideY;
+		for (let y = 0; y < h; y++, pos += w)
+			i420.set(bytes(samples[i] + y * stride, w), pos);
+	}
+	return new VideoFrame(i420, {format: "I420", codedWidth: width, codedHeight: height, timestamp: 0});
+}
+
+async function play(file) {
+	const start = performance.now();
+	let count = 0;
+	for (const frame of decode(file)) {
+		const time = start + count++ * 1000 / document.getElementById("fps").value;
+		await new Promise(resolve => setTimeout(resolve, time - performance.now()));
+		canvas.width = frame.codedWidth;
+		canvas.height = frame.codedHeight;
+		canvas.getContext("2d").drawImage(frame, 0, 0);
+		frame.close();
+		status.textContent = `Frame ${count}, ${canvas.width}x${canvas.height}`;
+		if (stop)
+			return;
+	}
+	status.textContent = count ? `Finished after ${count} frames` : "No frame decoded, the format may be unsupported";
+}
+
+// close the previous decoder before opening the next, since both share the pool of Web Workers
+async function openFile(file) {
+	stop = true;
+	await playing;
+	stop = false;
+	playing = play(new Uint8Array(await file.arrayBuffer())).catch(error => status.textContent = error);
+}
+
+var Module = {
+	onRuntimeInitialized() {
+		const input = document.getElementById("file");
+		input.onchange = () => openFile(input.files[0]);
+		input.disabled = false;
+		status.textContent = "Select a raw H.264 file";
+	}
+};
+</script>
+<script src="../edge264.js"></script>

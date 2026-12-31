@@ -57,6 +57,12 @@ extern "C" {
 #define EDGE264_NOMEM 8
 
 #define EDGE264_SET_NONALCOPY (1 << 0) // don't copy frame NALs when nal_cb==NULL (must thus be valid until their frame is returned)
+#define EDGE264_SET_LOGRESULTS (1 << 1) // log the result of each NAL
+#define EDGE264_SET_LOGSPS (1 << 2) // log SPS NALs, including VUI fields (frame rate, aspect ratio, colours...)
+#define EDGE264_SET_LOGSEI (1 << 3) // log SEI messages
+#define EDGE264_SET_LOGHEADERS (1 << 4) // log all NAL headers (+LOGSPS)
+#define EDGE264_SET_LOGMBS (1 << 5) // log all macroblocks (+LOGHEADERS, very large)
+#define EDGE264_SET_LOGTIMINGS (1 << 6) // log the decoding time and result of each slice
 
 #define EDGE264_FMT_MVC (1 << 0) // two views, given in samples_mvc
 
@@ -93,7 +99,7 @@ typedef void *(*Edge264AllocCb)(void *alloc_ctx, size_t size, size_t align, void
 typedef void (*Edge264FreeCb)(void *alloc_ctx, void *ptr, void *alloc_ref);
 
 typedef struct Edge264Settings {
-	Edge264LogCb log_cb; // receives one YAML block per NAL/SEI/macroblock
+	Edge264LogCb log_cb; // receives one YAML block per NAL/SEI/macroblock/slice, selected by EDGE264_SET_LOG* flags
 	void *log_ctx;
 	Edge264NalCb nal_cb; // gives back each NAL consumed (NULL: internal copies when NONALCOPY is not set)
 	void *nal_ctx;
@@ -105,9 +111,8 @@ typedef struct Edge264Settings {
 	uint32_t flags; // EDGE264_SET_* flags
 	uint8_t n_threads; // 0: auto, 1: decode on calling thread, 2..16: on worker threads
 	uint8_t max_level; // memory limit in 0..62 (see https://en.wikipedia.org/wiki/H.264#Levels), 0: none, 31: 480p, 42: 1080p, 52: 4K
-	uint8_t log_verbosity; // 0: none, 1: NAL results, 2: +SEI, 3: +NAL headers, 4: +macroblocks
 	int8_t min_reorder_depth; // allow increasing reorder latency, -1: nope, 0: scale with n_threads, 1..16: fixed floor
-	uint8_t reserved[64]; // 0
+	uint8_t reserved[65]; // 0
 } Edge264Settings;
 
 typedef struct Edge264Frame {
@@ -116,7 +121,7 @@ typedef struct Edge264Frame {
 	int64_t display_order; // increasing with get_frame except when flagged OUTOFORDER
 	const uint8_t *samples[3]; // Y/Cb/Cr planes
 	const uint8_t *samples_mvc[3]; // second view with EDGE264_FMT_MVC
-	void *frame_ref; // decode_nal arg from the frame's first accepted slice
+	uint64_t frame_ref; // decode_nal arg from the frame's first accepted slice
 	void *alloc_ref; // returned by alloc_cb for samples
 	void *alloc_ref_mvc;
 	Edge264Format fmt;
@@ -127,7 +132,7 @@ EDGE264_API unsigned edge264_version(void);
 EDGE264_API const char *edge264_version_string(void);
 EDGE264_API size_t edge264_find_start_code(const uint8_t *buf, size_t size, int four_byte);
 EDGE264_API int edge264_open(Edge264Decoder **pdec, const Edge264Settings *s);
-EDGE264_API int edge264_decode_nal(Edge264Decoder *dec, const uint8_t *buf, size_t size, void *nal_ref, void *frame_ref);
+EDGE264_API int edge264_decode_nal(Edge264Decoder *dec, const uint8_t *buf, size_t size, void *nal_ref, uint64_t frame_ref);
 EDGE264_API int edge264_get_frame(Edge264Decoder *dec, Edge264Frame *out);
 EDGE264_API void edge264_discard_frames(Edge264Decoder *dec);
 EDGE264_API int edge264_end_access_unit(Edge264Decoder *dec);

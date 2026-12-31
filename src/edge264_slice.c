@@ -1664,11 +1664,11 @@ static noinline int CAFUNC(parse_slice_data)
 		#if VARIANT == LOGS
 			ctx->log_pos = 0;
 			if (ctx->thread_id < 0) {
-				log_mb(ctx, "  - mbAddr: %u\n", ctx->CurrMbAddr);
+				log_mb(ctx, "  - CurrMbAddr: %u\n", ctx->CurrMbAddr);
 			} else {
 				log_mb(ctx, "\n- thread_id: %d\n"
 					"  FrameId: %u\n"
-					"  mbAddr: %u\n",
+					"  CurrMbAddr: %u\n",
 					ctx->thread_id, ctx->t.FrameId, ctx->CurrMbAddr);
 			}
 		#endif

@@ -206,16 +206,20 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 	int reserved = 0;
 	for (int i = 0; i < sizeof(dec->set.reserved); i++)
 		reserved |= dec->set.reserved[i];
-	if (reserved || dec->set.flags & ~EDGE264_SET_NONALCOPY || dec->set.n_threads > 16 ||
-		dec->set.min_reorder_depth < -1 || dec->set.min_reorder_depth > 16 || dec->set.log_verbosity > 4 ||
+	if (reserved || dec->set.flags & ~(EDGE264_SET_LOGTIMINGS * 2 - 1) || dec->set.n_threads > 16 ||
+		dec->set.min_reorder_depth < -1 || dec->set.min_reorder_depth > 16 ||
 		(dec->set.alloc_cb != NULL) != (dec->set.free_cb != NULL))
 		return aligned_free(dec), EDGE264_BADPARAM;
 	#ifndef HAS_LOGS
-		if (dec->set.log_verbosity >= 2)
+		if (dec->set.flags & (EDGE264_SET_LOGSPS | EDGE264_SET_LOGSEI | EDGE264_SET_LOGHEADERS | EDGE264_SET_LOGMBS))
 			return aligned_free(dec), EDGE264_NOTSUP;
 	#endif
 	if (dec->set.log_cb == NULL)
-		dec->set.log_verbosity = 0;
+		dec->set.flags &= EDGE264_SET_NONALCOPY;
+	if (dec->set.flags & EDGE264_SET_LOGMBS)
+		dec->set.flags |= EDGE264_SET_LOGHEADERS;
+	if (dec->set.flags & EDGE264_SET_LOGHEADERS)
+		dec->set.flags |= EDGE264_SET_LOGSPS;
 	if (dec->set.alloc_cb == NULL) {
 		dec->set.alloc_cb = edge264_internal_alloc;
 		dec->set.free_cb = edge264_internal_free;
@@ -279,19 +283,20 @@ int edge264_open(Edge264Decoder **pdec, const Edge264Settings *settings) {
 		}
 	#endif
 	#ifdef HAS_LOGS
-		if (dec->set.log_verbosity >= 3) {
+		if (dec->set.flags & EDGE264_SET_LOGHEADERS) {
 			dec->parse_nal_unit[1] = dec->parse_nal_unit[5] = edge264_parse_slice_layer_without_partitioning_log;
-			dec->parse_nal_unit[7] = dec->parse_nal_unit[15] = edge264_parse_seq_parameter_set_log;
 			dec->parse_nal_unit[8] = edge264_parse_pic_parameter_set_log;
 			dec->parse_nal_unit[9] = edge264_parse_access_unit_delimiter_log;
 			dec->parse_nal_unit[10] = dec->parse_nal_unit[11] = edge264_parse_end_of_sequence_log;
 			dec->parse_nal_unit[14] = dec->parse_nal_unit[20] = edge264_parse_nal_unit_header_extension_log;
-			if (dec->set.log_verbosity >= 4)
-				dec->worker_loop = edge264_worker_loop_log;
 		}
-		if (dec->set.log_verbosity >= 2)
+		if (dec->set.flags & EDGE264_SET_LOGMBS)
+			dec->worker_loop = edge264_worker_loop_log;
+		if (dec->set.flags & EDGE264_SET_LOGSPS)
+			dec->parse_nal_unit[7] = dec->parse_nal_unit[15] = edge264_parse_seq_parameter_set_log;
+		if (dec->set.flags & EDGE264_SET_LOGSEI)
 			dec->parse_nal_unit[6] = edge264_parse_sei_log;
-		dec->sei_indent = dec->set.log_verbosity >= 3 ? "    " : "  ";
+		dec->sei_indent = dec->set.flags & EDGE264_SET_LOGHEADERS ? "    " : "  ";
 	#endif
 	
 	// by default start 2 threads per logical core since they often wait for reference rows, but don't hold more frames for them
@@ -459,7 +464,7 @@ void edge264_close(Edge264Decoder **pdec) {
 
 
 
-int edge264_decode_nal(Edge264Decoder *dec, const uint8_t *buf, size_t size, void *nal_ref, void *frame_ref)
+int edge264_decode_nal(Edge264Decoder *dec, const uint8_t *buf, size_t size, void *nal_ref, uint64_t frame_ref)
 {
 	// initial checks before parsing
 	if (dec == NULL || buf == NULL || size == 0)
@@ -492,7 +497,7 @@ int edge264_decode_nal(Edge264Decoder *dec, const uint8_t *buf, size_t size, voi
 	Parser parser = dec->parse_nal_unit[dec->nal_unit_type];
 	dec->nal_text = NULL;
 	dec->log_pos = 0;
-	if (dec->set.log_verbosity >= 3) {
+	if (dec->set.flags & EDGE264_SET_LOGHEADERS || (dec->set.flags & EDGE264_SET_LOGSPS && (dec->nal_unit_type == 7 || dec->nal_unit_type == 15))) {
 		dec->log_pos = snprintf(dec->log_buf, sizeof(dec->log_buf),
 			"\n- nal_ref_idc: %u\n"
 			"  nal_unit_type: %u # %s\n",

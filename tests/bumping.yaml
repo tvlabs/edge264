@@ -9,7 +9,7 @@
   nal_unit_type: 7 # Sequence parameter set
   profile_idc: 100 # High
   constraint_set_flags: [0,0,0,0,0,0]
-  level_idc: 1.0
+  level_idc: 10
   chroma_format_idc: 1 # 4:2:0
   bit_depth: {luma: 8, chroma: 8}
   qpprime_y_zero_transform_bypass_flag: 0
@@ -18,12 +18,12 @@
   log2_max_pic_order_cnt_lsb: 6
   max_num_ref_frames: 1
   gaps_in_frame_num_value_allowed_flag: 0
-  pic_size_in_mbs: {width: 1, height: 1}
+  pic_width_in_mbs: 1
+  pic_height_in_map_units: 1
   frame_mbs_only_flag: 1
   direct_8x8_inference_flag: 0
 
 - !template &vui # completed with max_num_reorder_frames and max_dec_frame_buffering
-  overscan_appropriate_flag: -1
   pic_struct_present_flag: 0
   motion_vectors_over_pic_boundaries_flag: 1
   log2_max_mv_length_horizontal: 15
@@ -228,7 +228,7 @@
 # POC 12, bumps 8 then output directly
 - {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 12}}
 # POC 24, converts POC 8 to long-term and unmarks POC 16, bumps 16
-- {<<: *i, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 24}, memory_management_control_operations: [{mmco: 3, sref: -1, lref: 0}, {mmco: 1, sref: 0}]}
+- {<<: *i, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 6, absolute: 24}, memory_management_control_operations: [{mmco: 3, sref: 1, lref: 0}, {mmco: 1, sref: 2}]}
 # POC 20, output directly
 - {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 4}, pic_order_cnt: {type: 0, bits: 6, absolute: 20}}
 # POC 28, unmarks all long-term frames
@@ -289,7 +289,7 @@
 # max_num_reorder_frames=1, max_dec_frame_buffering=2, max_num_ref_frames=1
 # Expected output: 0 2 4 6 8
 
-- {<<: *sps, pic_order_cnt_type: 1, delta_pic_order_always_zero_flag: 1, offset_for_non_ref_pic: -2, offset_for_top_to_bottom_field: 0, offsets_for_ref_frames: [4], vui_parameters: {<<: *vui, max_num_reorder_frames: 1, max_dec_frame_buffering: 2}}
+- {<<: *sps, pic_order_cnt_type: 1, delta_pic_order_always_zero_flag: 1, offset_for_non_ref_pic: -2, offset_for_top_to_bottom_field: 0, offset_for_ref_frame: [4], vui_parameters: {<<: *vui, max_num_reorder_frames: 1, max_dec_frame_buffering: 2}}
 - {<<: *pps}
 # POC 0 (type 1)
 - {<<: *idr, pic_order_cnt: {type: 1}}
@@ -407,7 +407,7 @@
 # POC 2
 - {<<: *i, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}}
 # new frame format, ENOBUFS then bumps 0 2 4 8
-- {<<: *sps, pic_size_in_mbs: {width: 2, height: 1}, vui_parameters: {<<: *vui, max_num_reorder_frames: 1, max_dec_frame_buffering: 1}}
+- {<<: *sps, pic_width_in_mbs: 2, pic_height_in_map_units: 1, vui_parameters: {<<: *vui, max_num_reorder_frames: 1, max_dec_frame_buffering: 1}}
 - {<<: *pps}
 # POC 0, 2 slices
 - {<<: *idr}
@@ -546,7 +546,7 @@
 # completing, blocking all output and making the final flush return ENOBUFS forever.
 # Expected output: 0 4 6 8 (no end of sequence, flushed at the end of the stream)
 
-- {<<: *sps, max_num_ref_frames: 2, pic_size_in_mbs: {width: 2, height: 1}}
+- {<<: *sps, max_num_ref_frames: 2, pic_width_in_mbs: 2, pic_height_in_map_units: 1}
 - {<<: *pps}
 # POC 0, 2 slices
 - {<<: *idr}

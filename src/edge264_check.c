@@ -49,7 +49,7 @@ static void log_max(void *_, const char *str) {
 		strlen(str) + 1, sizeof(((Edge264Decoder *)0)->log_buf));
 }
 static Edge264Decoder *open_decoder(Edge264LogCb log_cb, int n_threads) {
-	Edge264Settings s = {.n_threads = n_threads, .min_reorder_depth = -1, .log_cb = log_cb, .log_verbosity = log_cb ? 3 : 0};
+	Edge264Settings s = {.n_threads = n_threads, .min_reorder_depth = -1, .log_cb = log_cb, .flags = EDGE264_SET_LOGSEI | EDGE264_SET_LOGHEADERS | EDGE264_SET_LOGTIMINGS};
 	Edge264Decoder *d;
 	return edge264_open(&d, &s) ? NULL : d;
 }
@@ -119,7 +119,7 @@ static void parse_NALs(Edge264Decoder *d, const char *name, const uint8_t *nal, 
 	size_t size = edge264_find_start_code(nal, end - nal, 0);
 	Edge264Frame out;
 	for (int i = 0; nal < end; i++) {
-		int res = edge264_decode_nal(d, nal, size, NULL, NULL);
+		int res = edge264_decode_nal(d, nal, size, NULL, 0);
 		if (res < EDGE264_FULL) {
 			nal += size + 3;
 			size = nal < end ? edge264_find_start_code(nal, end - nal, 0) : 0;
@@ -169,7 +169,7 @@ static void test_page_boundaries() {
 	edge264_find_start_code(page, filesize - 4, 1);
 	Edge264Decoder *d = open_decoder(NULL, 1);
 	ASSERT(d != NULL, "page-boundaries: cannot allocate decoder\n");
-	ASSERT(edge264_decode_nal(d, page, filesize - 4, NULL, NULL) == 0, "page-boundaries: NAL at start of page rejected\n");
+	ASSERT(edge264_decode_nal(d, page, filesize - 4, NULL, 0) == 0, "page-boundaries: NAL at start of page rejected\n");
 	parse_NALs(d, "page-boundaries", page + pagesize - filesize, page + pagesize, (uint8_t[]){0});
 	edge264_close(&d);
 	fclose(f);
@@ -248,10 +248,10 @@ static void test_nomem() {
 		while (nal < end) {
 			size_t size = edge264_find_start_code(nal, end - nal, 0);
 			fail = i;
-			int res = edge264_decode_nal(d, nal, size, NULL, NULL);
+			int res = edge264_decode_nal(d, nal, size, NULL, 0);
 			if (res == EDGE264_NOMEM) {
 				nomem += 1;
-				res = edge264_decode_nal(d, nal, size, NULL, NULL);
+				res = edge264_decode_nal(d, nal, size, NULL, 0);
 			}
 			crc[i] = crc32c_u32(crc[i], res);
 			nal += size + 3;
@@ -520,7 +520,7 @@ static uint32_t decode_stream(const char *name, const uint8_t *buf, size_t buf_s
 	for (int ended = 0; ended == 0 && calls < 2000; calls++) {
 		int full = 1;
 		if (nal < end) {
-			int res = edge264_decode_nal(d, nal, size, NULL, (void *)(uintptr_t)(nal - buf));
+			int res = edge264_decode_nal(d, nal, size, NULL, nal - buf);
 			crc = crc32c_u32(crc, res);
 			full = res == EDGE264_FULL;
 			if (res < EDGE264_FULL) {

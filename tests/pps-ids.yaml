@@ -18,7 +18,6 @@
 
 # templates (not encoded by gen_avc.py)
 - !template &vui
-  overscan_appropriate_flag: -1
   pic_struct_present_flag: 0
   motion_vectors_over_pic_boundaries_flag: 1
   log2_max_mv_length_horizontal: 15
@@ -31,7 +30,7 @@
   nal_unit_type: 7 # Sequence parameter set
   profile_idc: 100 # High
   constraint_set_flags: [0,0,0,0,0,0]
-  level_idc: 1.0
+  level_idc: 10
   chroma_format_idc: 1 # 4:2:0
   bit_depth: {luma: 8, chroma: 8}
   qpprime_y_zero_transform_bypass_flag: 0
@@ -40,7 +39,8 @@
   log2_max_pic_order_cnt_lsb: 5
   max_num_ref_frames: 2
   gaps_in_frame_num_value_allowed_flag: 0
-  pic_size_in_mbs: {width: 2, height: 1}
+  pic_width_in_mbs: 2
+  pic_height_in_map_units: 1
   frame_mbs_only_flag: 1
   direct_8x8_inference_flag: 0
   vui_parameters: *vui
@@ -49,12 +49,12 @@
   <<: *sps
   nal_unit_type: 15 # Subset sequence parameter set
   profile_idc: 128 # Stereo High
-  view_ids: [0,1]
-  num_anchor_refs: {l0: 0, l1: 0}
-  num_non_anchor_refs: {l0: 0, l1: 0}
+  view_id: [0,1]
+  anchor_ref: {l0: [], l1: []}
+  non_anchor_ref: {l0: [], l1: []}
   level_values_signalled:
-  - idc: 1.0
-    operation_points: [{temporal_id: 0, target_views: [0,1], num_views: 2}]
+  - level_idc: 10
+    applicable_ops: [{temporal_id: 0, target_view_id: [0,1], num_views: 2}]
 
 - !template &pps
   nal_ref_idc: 3

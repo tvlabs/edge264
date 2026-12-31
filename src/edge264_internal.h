@@ -474,7 +474,7 @@ typedef struct Edge264Decoder {
 	int32_t plane_size_Y;
 	int32_t plane_size_C;
 	const uint8_t *nal_buf; // arguments of decode_nal for the current NAL
-	void *frame_ref;
+	uint64_t frame_ref;
 	Parser parse_nal_unit[32];
 	Edge264PicParameterSet *PPS; // [pic_parameter_set_id], grown in powers of 2
 	void *(*worker_loop)(void *);
@@ -501,14 +501,14 @@ typedef struct Edge264Decoder {
 	const char *sei_indent; // indentation of SEI fields in logs
 	const char *nal_text; // reason for the result of the current NAL, or NULL if obvious
 	uint16_t log_pos; // next writing position in log_buf
-	char log_buf[9417];
+	char log_buf[9726];
 	uint64_t to_get_frames; // bitfield for frames that have not been returned by get_frame yet
 	uint64_t output_frames; // bitfield for frames that have been bumped for output and not returned by get_frame yet
 	uint64_t erroneous_frames; // bitfield for frames with concealed macroblocks or inferred from a frame_num gap
 	uint64_t missing_ref_frames; // bitfield for frames with a missing reference in their active lists
 	uint64_t slice_type_frames[3]; // [slice_type], bitfields for frames with at least one slice of each type
 	int64_t last_output_poc; // highest POC returned by get_frame, frames below it are output with EDGE264_FRM_OUTOFORDER
-	void *frame_refs[64]; // values of frame_ref for the first slice of each frame, shared by both views
+	uint64_t frame_refs[64]; // values of frame_ref for the first slice of each frame, shared by both views
 	uint32_t FrameIds[64]; // unique identifiers for each frame, incremented in decoding order
 	int32_t FrameNums[64]; // signed to be used along FieldOrderCnt in initial reference ordering
 	int64_t FieldOrderCnt[64][2]; // [pic][top/bottom], upper half is poc_msb of the GOP to keep output in increasing order
@@ -625,7 +625,7 @@ static inline uint32_t crc32c(uint32_t crc, const uint32_t *buf, size_t n) {
 static inline uint32_t hash_frame(uint32_t crc, const Edge264Frame *frame) {
 	crc = crc32c_u32(crc, frame->display_order);
 	crc = crc32c_u32(crc, frame->display_order >> 32);
-	crc = crc32c_u32(crc, (uintptr_t)frame->frame_ref);
+	crc = crc32c_u32(crc, frame->frame_ref);
 	crc = crc32c_u32(crc, frame->decode_order);
 	crc = crc32c_u32(crc, frame->frame_flags);
 	crc = crc32c(crc, (const uint32_t *)&frame->fmt, sizeof(frame->fmt) / 4);
@@ -1459,7 +1459,7 @@ static const char *ret_to_str(int ret) {
 	return retnames[minu(ret, 9)];
 }
 static noinline int print_header(Edge264Decoder *dec, int ret) {
-	if (dec->set.log_verbosity >= 1 && ret != EDGE264_FULL) {
+	if ((dec->log_pos > 0 || dec->set.flags & EDGE264_SET_LOGRESULTS) && ret != EDGE264_FULL) {
 		if (dec->log_pos < sizeof(dec->log_buf))
 			dec->log_pos += snprintf(dec->log_buf + dec->log_pos, sizeof(dec->log_buf) - dec->log_pos,
 				dec->nal_text ? "%snal_result: {code: %s, text: %s}\n" : "%snal_result: {code: %s}\n",
@@ -1473,7 +1473,7 @@ static noinline int print_header(Edge264Decoder *dec, int ret) {
 		if (dec->log_pos < sizeof(dec->log_buf))\
 			dec->log_pos += snprintf(dec->log_buf + dec->log_pos, sizeof(dec->log_buf) - dec->log_pos, __VA_ARGS__);}
 	static noinline int print_sei(Edge264Decoder *dec, int ret) {
-		log_dec(dec, "%ssei_result: %s\n", dec->sei_indent, ret_to_str(ret));
+		log_dec(dec, "%ssei_result: {code: %s}\n", dec->sei_indent, ret_to_str(ret));
 		dec->set.log_cb(dec->set.log_ctx, dec->log_buf);
 		return ret;
 	}

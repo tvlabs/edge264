@@ -361,7 +361,7 @@ static int decode_file(const char *name0)
 		while (res == 0 || res == EDGE264_AVAILFRAME || res == EDGE264_FULL) {
 			if (nal < end0) {
 				// may read up to the next 16-byte boundary after the NAL, which is safe but reported by AddressSanitizer on unpadded buffers
-				res = edge264_decode_nal(d, nal, size, NULL, NULL);
+				res = edge264_decode_nal(d, nal, size, NULL, 0);
 				if (res <= EDGE264_AVAILFRAME) {
 					nal += size + 3;
 					size = nal < end0 ? edge264_find_start_code(nal, end0 - nal, 0) : 0;
@@ -428,8 +428,8 @@ int main(int argc, char *argv[])
 				case 'm': s.n_threads = 0; break;
 				case 'p': print_passed = 1; break;
 				case 'u': print_unsupported = 1; break;
-				case 'v': s.log_verbosity = 3; break;
-				case 'V': s.log_verbosity = 4; s.n_threads = 1; break;
+				case 'v': s.flags |= EDGE264_SET_LOGSEI | EDGE264_SET_LOGHEADERS | EDGE264_SET_LOGTIMINGS; break;
+				case 'V': s.flags |= EDGE264_SET_LOGSEI | EDGE264_SET_LOGMBS | EDGE264_SET_LOGTIMINGS; s.n_threads = 1; break;
 				case 'y': enable_yuv = 0; break;
 				default: help = 1; break;
 			}
@@ -455,7 +455,7 @@ int main(int argc, char *argv[])
 		return 0;
 	}
 	
-	if (s.log_verbosity) {
+	if (s.flags & EDGE264_SET_LOGSEI) {
 		trace_file = fopen("trace.yaml", "w");
 		setvbuf(trace_file, NULL, _IONBF, BUFSIZ);
 		s.log_cb = log_trace;

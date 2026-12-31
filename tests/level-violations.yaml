@@ -33,7 +33,7 @@
   nal_unit_type: 7 # Sequence parameter set
   profile_idc: 77 # Main
   constraint_set_flags: [0,0,0,0,0,0]
-  level_idc: 1.0
+  level_idc: 10
   chroma_format_idc: 1 # 4:2:0 # inferred
   bit_depth: {luma: 8, chroma: 8} # inferred
   log2_max_frame_num: 4
@@ -41,7 +41,8 @@
   log2_max_pic_order_cnt_lsb: 6
   max_num_ref_frames: 1
   gaps_in_frame_num_value_allowed_flag: 0
-  pic_size_in_mbs: {width: 1, height: 1}
+  pic_width_in_mbs: 1
+  pic_height_in_map_units: 1
   frame_mbs_only_flag: 1
   direct_8x8_inference_flag: 1
 
@@ -51,7 +52,6 @@
   qpprime_y_zero_transform_bypass_flag: 0
 
 - !template &vui # completed with max_num_reorder_frames and max_dec_frame_buffering
-  overscan_appropriate_flag: -1
   pic_struct_present_flag: 0
   motion_vectors_over_pic_boundaries_flag: 1
   log2_max_mv_length_horizontal: 15
@@ -108,7 +108,7 @@
 # Lowering max_num_ref_frames to MaxDpbFrames would make it 0, so that both P slices are parsed as I slices (7.4.3).
 # Expected (ignoring the level): POC 0 gray, POC 2 gray with MB 0 at DC level 8, POC 4 copying POC 2.
 # edge264 uses MaxDpbFrames 16 since 400 MBs exceed MaxFS = 99.
-- {<<: *sps, pic_size_in_mbs: {width: 20, height: 20}}
+- {<<: *sps, pic_width_in_mbs: 20, pic_height_in_map_units: 20}
 - {<<: *pps}
 - {<<: *idr, macroblocks_cavlc: *mbs100}
 - {<<: *idr, first_mb_in_slice: 100, macroblocks_cavlc: *mbs100}
@@ -123,7 +123,7 @@
 # Four reference frames with MB 0 at DC levels 8, 16, 24, 32, then five non-reference frames copying MB 0 from ref_idx 0 to 4.
 # Expected (ignoring the level): MB 0 of POC 9 to 13 at levels 32, 24, 16, 8, then gray (IDR).
 # Lowering max_num_ref_frames to 3 would make ref_idx 3 and 4 point to missing references. edge264 uses MaxDpbFrames 16 since 100 MBs exceed MaxFS = 99.
-- {<<: *sps, max_num_ref_frames: 5, pic_size_in_mbs: {width: 10, height: 10}}
+- {<<: *sps, max_num_ref_frames: 5, pic_width_in_mbs: 10, pic_height_in_map_units: 10}
 - {<<: *pps}
 - {<<: *idr, macroblocks_cavlc: *mbs100}
 - {<<: *p, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}, macroblocks_cavlc: [*dc8,{mb_skip_run: 99}]}
@@ -140,7 +140,7 @@
 
 # S3: as S2 with VUI max_dec_frame_buffering=5 above MaxDpbFrames = 396 / 110 = 3 (A.3.1 h).
 # Expected (ignoring the level): as S2, with a 5-frame DPB.
-- {<<: *sps, max_num_ref_frames: 5, pic_size_in_mbs: {width: 11, height: 10}, vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 5}}
+- {<<: *sps, max_num_ref_frames: 5, pic_width_in_mbs: 11, pic_height_in_map_units: 10, vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 5}}
 - {<<: *pps}
 - {<<: *idr, macroblocks_cavlc: *mbs100}
 - {<<: *idr, first_mb_in_slice: 100, macroblocks_cavlc: *mbs10}
@@ -159,7 +159,7 @@
 # S4: reordering deeper than MaxDpbFrames = 396 / 200 = 1, without VUI (max_num_reorder_frames inferred to MaxDpbFrames, E.2.1).
 # Expected (ignoring the level): POC order 0 4 8 12 16 20 24, which needs max_num_reorder_frames=2 and a 3-frame DPB.
 # C.4 with a 1-frame DPB bumps 0 8 4 12 20 16 24 (4 and 16 dropped). edge264 uses MaxDpbFrames 16 since 200 MBs exceed MaxFS = 99, and outputs in POC order.
-- {<<: *sps, pic_size_in_mbs: {width: 20, height: 10}}
+- {<<: *sps, pic_width_in_mbs: 20, pic_height_in_map_units: 10}
 - {<<: *pps}
 - {<<: *idr, macroblocks_cavlc: *mbs100}
 - {<<: *idr, first_mb_in_slice: 100, macroblocks_cavlc: *mbs100}
@@ -175,7 +175,7 @@
 # S5: level_idc values with special or undefined meanings, on the same 100-MB GOP without VUI.
 # The GOP outputs in POC order (0 2 4 8 12 16 20) only with MaxDpbFrames >= 6, and as 0 8 12 16 20 with MaxDpbFrames = 3 (4 and 2 bumped late and dropped).
 # level_idc=0 (undefined): edge264 uses level 1, then MaxDpbFrames 16 since 100 MBs exceed MaxFS = 99.
-- {<<: *sps, level_idc: 0.0, pic_size_in_mbs: {width: 10, height: 10}}
+- {<<: *sps, level_idc: 0, pic_width_in_mbs: 10, pic_height_in_map_units: 10}
 - {<<: *pps}
 - {<<: *idr, macroblocks_cavlc: *mbs100}
 - {<<: *p, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 20}, macroblocks_cavlc: [{mb_skip_run: 100}]}
@@ -186,7 +186,7 @@
 - {<<: *p, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}, macroblocks_cavlc: [{mb_skip_run: 100}]}
 
 # level_idc=9 in High profile: level 1b (A.3.2), MaxDpbFrames 3. edge264 uses MaxDpbFrames 16 since 100 MBs exceed MaxFS = 99.
-- {<<: *high, level_idc: 0.9, pic_size_in_mbs: {width: 10, height: 10}}
+- {<<: *high, level_idc: 9, pic_width_in_mbs: 10, pic_height_in_map_units: 10}
 - {<<: *pps}
 - {<<: *idr, macroblocks_cavlc: *mbs100}
 - {<<: *p, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 20}, macroblocks_cavlc: [{mb_skip_run: 100}]}
@@ -197,7 +197,7 @@
 - {<<: *p, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}, macroblocks_cavlc: [{mb_skip_run: 100}]}
 
 # level_idc=11 with constraint_set3_flag=1 in Main profile: level 1b (A.3.1), MaxDpbFrames 3. edge264 uses MaxDpbFrames 16 since 100 MBs exceed MaxFS = 99.
-- {<<: *sps, constraint_set_flags: [0,0,0,1,0,0], level_idc: 1.1, pic_size_in_mbs: {width: 10, height: 10}}
+- {<<: *sps, constraint_set_flags: [0,0,0,1,0,0], level_idc: 11, pic_width_in_mbs: 10, pic_height_in_map_units: 10}
 - {<<: *pps}
 - {<<: *idr, macroblocks_cavlc: *mbs100}
 - {<<: *p, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 20}, macroblocks_cavlc: [{mb_skip_run: 100}]}
@@ -208,7 +208,7 @@
 - {<<: *p, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}, macroblocks_cavlc: [{mb_skip_run: 100}]}
 
 # level_idc=14 (undefined): edge264 rounds up to level 2 (MaxDpbFrames 16).
-- {<<: *sps, level_idc: 1.4, pic_size_in_mbs: {width: 10, height: 10}}
+- {<<: *sps, level_idc: 14, pic_width_in_mbs: 10, pic_height_in_map_units: 10}
 - {<<: *pps}
 - {<<: *idr, macroblocks_cavlc: *mbs100}
 - {<<: *p, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 20}, macroblocks_cavlc: [{mb_skip_run: 100}]}
@@ -219,7 +219,7 @@
 - {<<: *p, nal_ref_idc: 0, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}, macroblocks_cavlc: [{mb_skip_run: 100}]}
 
 # level_idc=255 (undefined): edge264 applies no limit (MaxDpbFrames 16).
-- {<<: *sps, level_idc: 25.5, pic_size_in_mbs: {width: 10, height: 10}}
+- {<<: *sps, level_idc: 255, pic_width_in_mbs: 10, pic_height_in_map_units: 10}
 - {<<: *pps}
 - {<<: *idr, macroblocks_cavlc: *mbs100}
 - {<<: *p, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 20}, macroblocks_cavlc: [{mb_skip_run: 100}]}
@@ -235,7 +235,7 @@
 # POC 2: MB 0 at mv (32767,-32768), MB 1 with mvp+mvd overflowing int16, MBs 2 and 3 with sub-partitions at extreme mvs.
 # POC 8: temporal direct with DistScaleFactor = 1023 (tb=8, td=2, 8.4.1.2.3), scaling the mvs of POC 2 beyond int16.
 # Expected: decoded without error, with reference reads clamped to the picture edges (8.4.2.2).
-- {<<: *sps, max_num_ref_frames: 2, pic_size_in_mbs: {width: 2, height: 2}}
+- {<<: *sps, max_num_ref_frames: 2, pic_width_in_mbs: 2, pic_height_in_map_units: 2}
 - {<<: *pps}
 - {<<: *idr, macroblocks_cavlc: [*i16dc,*i16dcm,*i16dcm,*i16dc]}
 - {<<: *p, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}, macroblocks_cavlc: [
@@ -250,7 +250,7 @@
 # S7: limits of levels 3 and above that only bound decoder complexity (Table A-1 MaxMvsPer2Mb, A.3.3 c, e and f, Tables A-3 and A-4).
 # Level 5.1 Main: direct_8x8_inference_flag=0, B_8x8 with B_Bi_4x4/8x4/4x8 sub-macroblocks, two consecutive macroblocks with 56 mvs (MaxMvsPer2Mb = 16).
 # Expected: decoded normally.
-- {<<: *sps, level_idc: 5.1, max_num_ref_frames: 2, pic_size_in_mbs: {width: 2, height: 1}, direct_8x8_inference_flag: 0}
+- {<<: *sps, level_idc: 51, max_num_ref_frames: 2, pic_width_in_mbs: 2, pic_height_in_map_units: 1, direct_8x8_inference_flag: 0}
 - {<<: *pps}
 - {<<: *idr, macroblocks_cavlc: [*i16dc,*i16dcm]}
 - {<<: *p, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 8}, macroblocks_cavlc: [
@@ -267,7 +267,7 @@
 - {<<: *b, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 6}, macroblocks_cavlc: [{mb_skip_run: 0, mb_type: 0, coded_block_pattern: 0},{mb_skip_run: 1}]}
 
 # Level 3 Baseline: P_8x8 with 4x4 sub-partitions spread far apart, above MaxSubMbRectSize = 576 (A.3.3 f).
-- {<<: *sps, profile_idc: 66, level_idc: 3.0, pic_size_in_mbs: {width: 2, height: 1}, direct_8x8_inference_flag: 0}
+- {<<: *sps, profile_idc: 66, level_idc: 30, pic_width_in_mbs: 2, pic_height_in_map_units: 1, direct_8x8_inference_flag: 0}
 - {<<: *pps}
 - {<<: *idr, macroblocks_cavlc: [*i16dc,*i16dcm]}
 - {<<: *p, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 2}, macroblocks_cavlc: [
@@ -280,9 +280,9 @@
 # Level 1 with HRD at 1048576000 bits/s (MaxBR = 64000), VUI bounds of 96 bytes per picture and 200 bits per macroblock,
 # a 4-MB picture in 4 slices, whose first macroblock is about 4400 bits long at QP 0 (above 3200).
 # Expected: decoded normally.
-- {<<: *sps, pic_size_in_mbs: {width: 4, height: 1}, vui_parameters: {<<: *vui,
-    nal_hrd_parameters: {cpbs: [{bit_rate: 1048576000, size: 1048576000, cbr_flag: 0}], initial_cpb_removal_delay_length: 24, cpb_removal_delay_length: 24, dpb_output_delay_length: 24, time_offset_length: 24},
-    low_delay_hrd_flag: 0, max_bytes_per_pic: 96, max_bits_per_mb: 200, log2_max_mv_length_horizontal: 0, log2_max_mv_length_vertical: 0, max_num_reorder_frames: 0, max_dec_frame_buffering: 1}}
+- {<<: *sps, pic_width_in_mbs: 4, pic_height_in_map_units: 1, vui_parameters: {<<: *vui,
+    nal_hrd_parameters: {bit_rate_scale: 15, cpb_size_scale: 15, cpbs: [{BitRate: 1048576000, CpbSize: 1048576000, cbr_flag: 0}], initial_cpb_removal_delay_length: 24, cpb_removal_delay_length: 24, dpb_output_delay_length: 24, time_offset_length: 24},
+    low_delay_hrd_flag: 0, MaxBytesPerPic: 96, MaxBitsPerMb: 200, log2_max_mv_length_horizontal: 0, log2_max_mv_length_vertical: 0, max_num_reorder_frames: 0, max_dec_frame_buffering: 1}}
 - {<<: *pps}
 - {<<: *idr, slice_qp_delta: -26, macroblocks_cavlc: [{mb_type: 0, rem_intra4x4_pred_modes: [-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1], intra_chroma_pred_mode: 0, coded_block_pattern: 47, mb_qp_delta: 0, coeffLevels: [
     {nC: 0, c: &c16 [40,-40,40,-40,40,-40,40,-40,40,-40,40,-40,40,-40,40,-40]}, &l16 {nC: 16, c: *c16}, *l16, *l16, *l16, *l16, *l16, *l16, *l16, *l16, *l16, *l16, *l16, *l16, *l16, *l16,
@@ -299,12 +299,12 @@
 # S9: picture sizes beyond the limits of edge264 (width 1023 MBs, PicSizeInMbs 139264).
 # Width 1024 is valid at levels 6 to 6.2 (Sqrt(8 * 139264) = 1055, A.3.2 d). Expected: MB 1023 decoded, the rest concealed (or ENOTSUP).
 # edge264 rejects the SPS with ENOTSUP (width above 1023), then the slice with EBADMSG.
-- {<<: *sps, level_idc: 6.2, pic_size_in_mbs: {width: 1024, height: 1}}
+- {<<: *sps, level_idc: 62, pic_width_in_mbs: 1024, pic_height_in_map_units: 1}
 - {<<: *pps}
 - {<<: *idr, first_mb_in_slice: 1023}
 # 1023 x 137 MBs exceeds MaxFS = 139264 at all levels (A.3.2 c). Expected: ENOTSUP or EBADMSG on the SPS.
 # edge264 clamps the height to 139264 / 1023 = 136 MBs, then rejects the slice with EBADMSG.
-- {<<: *sps, level_idc: 6.2, pic_size_in_mbs: {width: 1023, height: 137}}
+- {<<: *sps, level_idc: 62, pic_width_in_mbs: 1023, pic_height_in_map_units: 137}
 - {<<: *pps}
 - {<<: *idr, first_mb_in_slice: 139128}
 
@@ -314,7 +314,7 @@
 # Expected (ignoring the level): frame 1 inserted as non-existing (8.2.5.2), then the P frame copies the IDR through list modification.
 # Lowering max_num_ref_frames to 1 would leave no short-term slot next to the long-term IDR, so no non-existing frame would be inserted.
 # edge264 uses MaxDpbFrames 16 since 200 MBs exceed MaxFS = 99.
-- {<<: *sps, max_num_ref_frames: 2, gaps_in_frame_num_value_allowed_flag: 1, pic_size_in_mbs: {width: 20, height: 10}}
+- {<<: *sps, max_num_ref_frames: 2, gaps_in_frame_num_value_allowed_flag: 1, pic_width_in_mbs: 20, pic_height_in_map_units: 10}
 - {<<: *pps}
 - {<<: *idr, long_term_reference_flag: 1, macroblocks_cavlc: *mbs100}
 - {<<: *idr, long_term_reference_flag: 1, first_mb_in_slice: 100, macroblocks_cavlc: *mbs100}
@@ -326,7 +326,7 @@
 # Level 1b gives MaxDpbFrames = 396 / 99 = 4, too few for this GOP (6 frames), while level 1.1 would give 900 / 99 = 9.
 # Expected (ignoring the level): POC order 0 2 4 8 12 16 20. C.4 with a 4-frame DPB outputs 0 4 2 8 12 16 20,
 # which edge264 outputs with 2 late (OUTOFORDER).
-- {<<: *sps, constraint_set_flags: [0,0,0,1,0,0], level_idc: 1.1, pic_size_in_mbs: {width: 11, height: 9}}
+- {<<: *sps, constraint_set_flags: [0,0,0,1,0,0], level_idc: 11, pic_width_in_mbs: 11, pic_height_in_map_units: 9}
 - {<<: *pps}
 - {<<: *idr, macroblocks_cavlc: *mbs99}
 - {<<: *p, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 20}, macroblocks_cavlc: [{mb_skip_run: 99}]}
@@ -342,7 +342,7 @@
 # Expected (ignoring the level): POC order 0 2 4 8 12 16 20, which needs a 6-frame DPB. C.4 with a 4-frame DPB outputs
 # 0 8 4 2 12 16 20, and with Max(max_num_ref_frames, MaxDpbFrames) = 5 frames 0 4 2 8 12 16 20.
 # edge264 uses MaxDpbFrames 16 since max_num_ref_frames exceeds MaxDpbFrames, and outputs in POC order.
-- {<<: *sps, max_num_ref_frames: 5, pic_size_in_mbs: {width: 9, height: 11}}
+- {<<: *sps, max_num_ref_frames: 5, pic_width_in_mbs: 9, pic_height_in_map_units: 11}
 - {<<: *pps}
 - {<<: *idr, macroblocks_cavlc: *mbs99}
 - {<<: *p, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 6, absolute: 20}, macroblocks_cavlc: [{mb_skip_run: 99}]}

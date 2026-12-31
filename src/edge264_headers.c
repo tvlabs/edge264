@@ -567,7 +567,7 @@ void *ADD_VARIANT(edge264_worker_loop)(void *arg) {
 		}
 		
 		// print benchmarking information
-		if (c.d->set.log_verbosity >= 3) {
+		if (c.d->set.flags & EDGE264_SET_LOGTIMINGS) {
 			unsigned long long clock_end = get_relative_time_us() - c.log_base_us;
 			snprintf(c.log_buf, sizeof(c.log_buf),
 				"\n- thread_id: %d\n"
@@ -996,7 +996,7 @@ static int parse_ref_pic_list_modification(Edge264Decoder *dec, Edge264SeqParame
 	for (int l = 0; l <= t->slice_type; l++) {
 		unsigned picNumLX = (t->field_pic_flag) ? au->local_FrameNum * 2 + 1 : au->local_FrameNum;
 		if (get_u1(&dec->gb)) { // ref_pic_list_modification_flag
-			log_dec(dec, "  ref_pic_list_modifications_l%u: [", l);
+			log_dec(dec, "  ref_pic_list_modification_l%u: [", l);
 			for (int refIdx = 0;; refIdx++) {
 				int modification_of_pic_nums_idc = get_ue16(&dec->gb, dec->nal_unit_type == 20 ? 5 : 3);
 				if (modification_of_pic_nums_idc == 3 || refIdx == 32)
@@ -1099,7 +1099,7 @@ static void parse_pred_weight_table(Edge264Decoder *dec, Edge264SeqParameterSet 
 					t->explicit_weights[2][i] = 1 << t->chroma_log2_weight_denom;
 					t->explicit_offsets[2][i] = 0;
 				}
-				log_dec(dec, sps->ChromaArrayType ? "  - {Y: \"*%d>>%u+%d\", Cb: \"*%d>>%u+%d\", Cr: \"*%d>>%u+%d\"}\n" : "  - {Y: \"*%d>>%u+%d\"}\n",
+				log_dec(dec, sps->ChromaArrayType ? "  - {Y: \"* %d >> %u + %d\", Cb: \"* %d >> %u + %d\", Cr: \"* %d >> %u + %d\"}\n" : "  - {Y: \"* %d >> %u + %d\"}\n",
 					t->explicit_weights[0][i], t->luma_log2_weight_denom, t->explicit_offsets[0][i],
 					t->explicit_weights[1][i], t->chroma_log2_weight_denom, t->explicit_offsets[1][i],
 					t->explicit_weights[2][i], t->chroma_log2_weight_denom, t->explicit_offsets[2][i]);
@@ -1117,9 +1117,9 @@ static void parse_pred_weight_table(Edge264Decoder *dec, Edge264SeqParameterSet 
 static void parse_dec_ref_pic_marking(Edge264Decoder *dec, Edge264SeqParameterSet *sps, Edge264AccessUnit *au)
 {
 	static const char * const mmco_names[6] = {
-		"  - {mmco: 1, sref: %u} # dereference\n",
+		"  - {mmco: 1, sref: %d} # dereference\n",
 		"  - {mmco: 2, lref: %2$u} # dereference\n",
-		"  - {mmco: 3, sref: %u, lref: %u} # convert\n",
+		"  - {mmco: 3, sref: %d, lref: %u} # convert\n",
 		"  - {mmco: 4, lref: %2$d} # dereference on and above\n",
 		"  - {mmco: 5} # dereference all\n",
 		"  - {mmco: 6, lref: %2$u} # convert current\n"};
@@ -1145,9 +1145,10 @@ static void parse_dec_ref_pic_marking(Edge264Decoder *dec, Edge264SeqParameterSe
 	uint64_t long_term_frames = au->next_long_term_frames & side;
 	int long_term_frame = 0;
 	if (get_u1(&dec->gb)) {
-		log_dec(dec, "  memory_management_control_operations:\n");
 		for (int i = 0;; i++) {
 			int memory_management_control_operation = get_ue16(&dec->gb, 6);
+			if (i == 0)
+				log_dec(dec, "  memory_management_control_operations:%s\n", memory_management_control_operation ? "" : " []");
 			if (memory_management_control_operation == 0 || i == 32)
 				break;
 			int target = currPic, FrameNum = 0, long_term_frame_idx = 0;
@@ -1323,14 +1324,13 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 	// first important fields and checks before decoding the slice header
 	t->first_mb_in_slice = get_ue32(&dec->gb, sps->pic_width_in_mbs * sps->pic_height_in_mbs - 1);
 	int slice_type = get_ue16(&dec->gb, 9);
-	slice_type = (dec->nal_unit_type == 5 || sps->max_num_ref_frames == 0) ? 2 : slice_type; // enforce condition in 7.4.3
-	t->slice_type = (slice_type < 5) ? slice_type : slice_type - 5;
+	t->slice_type = (dec->nal_unit_type == 5 || sps->max_num_ref_frames == 0) ? 2 : slice_type % 5; // enforce condition in 7.4.3
 	au.pic_parameter_set_id = get_ue16(&dec->gb, dec->max_pps_id);
 	log_dec(dec, "  first_mb_in_slice: %u\n"
 		"  slice_type: %u # %s%s\n"
 		"  pic_parameter_set_id: %u\n",
 		t->first_mb_in_slice,
-		slice_type, slice_type_names[t->slice_type], unsup_if(t->slice_type > 2),
+		slice_type, slice_type_names[slice_type % 5], unsup_if(t->slice_type > 2),
 		au.pic_parameter_set_id);
 	if ((dec->gb.oob && (dec->nal_text = "out-of-bounds value")) ||
 		(!sps->log2_max_frame_num && (dec->nal_text = au.view_id ? "missing subset SPS" : "missing SPS")) ||
@@ -1649,7 +1649,7 @@ int ADD_VARIANT(edge264_parse_slice_layer_without_partitioning)(Edge264Decoder *
 	if (dec->set.n_threads > 1) {
 		pthread_cond_signal(&dec->task_ready);
 	} else {
-		if (dec->set.log_verbosity >= 4)
+		if (dec->set.flags & EDGE264_SET_LOGMBS)
 			dec->set.log_cb(dec->set.log_ctx, t->pps.entropy_coding_mode_flag ? "  macroblocks_cabac:\n" : "  macroblocks_cavlc:\n");
 		dec->worker_loop(dec);
 	}
@@ -1774,7 +1774,7 @@ static void parse_scaling_lists(Edge264Decoder *dec, u8x16 *w4x4, u8x16 *w8x8, i
  */
 int ADD_VARIANT(edge264_parse_pic_parameter_set)(Edge264Decoder *dec)
 {
-	static const char * const weighted_pred_names[3] = {"average", "explicit", "implicit"};
+	static const char * const weighted_pred_names[4] = {"average", "explicit", "implicit", "reserved"};
 	
 	// temp storage, committed if entire NAL is correct
 	Edge264PicParameterSet pps = {
@@ -1785,15 +1785,17 @@ int ADD_VARIANT(edge264_parse_pic_parameter_set)(Edge264Decoder *dec)
 	int ret = 0;
 	
 	int pic_parameter_set_id = get_ue16(&dec->gb, 255);
-	get_ue16(&dec->gb, 31); // seq_parameter_set_id
+	int seq_parameter_set_id = get_ue16(&dec->gb, 31);
 	pps.entropy_coding_mode_flag = get_u1(&dec->gb);
 	pps.bottom_field_pic_order_in_frame_present_flag = get_u1(&dec->gb);
 	int num_slice_groups = get_ue16(&dec->gb, 7) + 1;
 	log_dec(dec, "  pic_parameter_set_id: %u\n"
+		"  seq_parameter_set_id: %u\n"
 		"  entropy_coding_mode_flag: %u # %s\n"
 		"  bottom_field_pic_order_in_frame_present_flag: %u\n"
 		"  num_slice_groups: %u%s\n",
 		pic_parameter_set_id,
+		seq_parameter_set_id,
 		pps.entropy_coding_mode_flag, pps.entropy_coding_mode_flag ? "CABAC" : "CAVLC",
 		pps.bottom_field_pic_order_in_frame_present_flag,
 		num_slice_groups, unsup_if(num_slice_groups > 1));
@@ -1807,10 +1809,9 @@ int ADD_VARIANT(edge264_parse_pic_parameter_set)(Edge264Decoder *dec)
 	pps.num_ref_idx_active[1] = get_ue16(&dec->gb, 31) + 1;
 	pps.weighted_pred_flag = get_u1(&dec->gb);
 	pps.weighted_bipred_idc = get_uv(&dec->gb, 2);
-	if (pps.weighted_bipred_idc == 3)
-		pps.weighted_bipred_idc = 0, dec->gb.oob = 1;
+	dec->gb.oob |= pps.weighted_bipred_idc == 3;
 	pps.QPprime_Y = get_se16(&dec->gb, -26, 25) + 26; // FIXME QpBdOffset
-	get_se16(&dec->gb, -26, 25); // pic_init_qs
+	int pic_init_qs = get_se16(&dec->gb, -26, 25) + 26;
 	pps.second_chroma_qp_index_offset = pps.chroma_qp_index_offset = get_se16(&dec->gb, -12, 12);
 	pps.deblocking_filter_control_present_flag = get_u1(&dec->gb);
 	pps.constrained_intra_pred_flag = get_u1(&dec->gb);
@@ -1821,6 +1822,7 @@ int ADD_VARIANT(edge264_parse_pic_parameter_set)(Edge264Decoder *dec)
 		"  weighted_pred_flag: %u # %s\n"
 		"  weighted_bipred_idc: %u # %s\n"
 		"  pic_init_qp: %u\n"
+		"  pic_init_qs: %u\n"
 		"  chroma_qp_index_offset: %d\n"
 		"  deblocking_filter_control_present_flag: %u\n"
 		"  constrained_intra_pred_flag: %u\n"
@@ -1829,6 +1831,7 @@ int ADD_VARIANT(edge264_parse_pic_parameter_set)(Edge264Decoder *dec)
 		pps.weighted_pred_flag, weighted_pred_names[pps.weighted_pred_flag],
 		pps.weighted_bipred_idc, weighted_pred_names[pps.weighted_bipred_idc],
 		pps.QPprime_Y,
+		pic_init_qs,
 		pps.chroma_qp_index_offset,
 		pps.deblocking_filter_control_present_flag,
 		pps.constrained_intra_pred_flag,
@@ -1882,12 +1885,17 @@ static void parse_hrd_parameters(Edge264Decoder *dec, Edge264SeqParameterSet *sp
 	*cpb_cnt = get_ue16(&dec->gb, 31) + 1;
 	int bit_rate_scale = get_uv(&dec->gb, 4);
 	int cpb_size_scale = get_uv(&dec->gb, 4);
-	log_dec(dec, "%scpbs:\n", indent);
+	log_dec(dec, "%sbit_rate_scale: %u\n"
+		"%scpb_size_scale: %u\n"
+		"%scpbs:\n",
+		indent, bit_rate_scale,
+		indent, cpb_size_scale,
+		indent);
 	for (int i = 0; i < *cpb_cnt; i++) {
 		unsigned long long bit_rate_value = get_ue32(&dec->gb, 4294967294) + 1;
 		unsigned long long cpb_size_value = get_ue32(&dec->gb, 4294967294) + 1;
 		int cbr_flag = get_u1(&dec->gb);
-		log_dec(dec, "%s- {bit_rate: %llu, size: %llu, cbr_flag: %u}\n",
+		log_dec(dec, "%s- {BitRate: %llu, CpbSize: %llu, cbr_flag: %u}\n",
 			indent, bit_rate_value << (6 + bit_rate_scale), cpb_size_value << (4 + cpb_size_scale), cbr_flag);
 	}
 	unsigned delays = get_uv(&dec->gb, 20);
@@ -1911,17 +1919,18 @@ static void parse_hrd_parameters(Edge264Decoder *dec, Edge264SeqParameterSet *sp
  * To avoid cluttering the memory layout with unused data, VUI parameters are
  * mostly ignored until explicitly asked in the future.
  */
-static void parse_vui_parameters(Edge264Decoder *dec, Edge264SeqParameterSet *sps)
+static void parse_vui_parameters(Edge264Decoder *dec, Edge264SeqParameterSet *sps, int BitDepth_C)
 {
 	static const unsigned ratio2sar[32] = {0, 0x00010001, 0x000c000b,
 		0x000a000b, 0x0010000b, 0x00280021, 0x0018000b, 0x0014000b, 0x0020000b,
 		0x00500021, 0x0012000b, 0x000f000b, 0x00400021, 0x00a00063, 0x00040003,
 		0x00030002, 0x00020001};
 	static const char * const video_format_names[8] = {"Component", "PAL",
-		"NTSC", "SECAM", "MAC", [5 ... 7] = "Unknown"};
+		"NTSC", "SECAM", "MAC", "Unspecified", [6 ... 7] = "Reserved"};
 	static const char * const colour_primaries_names[] = {
-		[0 ... 23] = "Unknown",
+		[0 ... 23] = "Reserved",
 		[1] = "ITU-R BT.709-5",
+		[2] = "Unspecified",
 		[4] = "ITU-R BT.470-6 System M",
 		[5] = "ITU-R BT.470-6 System B, G",
 		[6 ... 7] = "ITU-R BT.601-6 525",
@@ -1933,8 +1942,9 @@ static void parse_vui_parameters(Edge264Decoder *dec, Edge264SeqParameterSet *sp
 		[22] = "EBU Tech. 3213-E",
 	};
 	static const char * const transfer_characteristics_names[] = {
-		[0 ... 18] = "Unknown",
+		[0 ... 19] = "Reserved",
 		[1] = "ITU-R BT.709-5",
+		[2] = "Unspecified",
 		[4] = "ITU-R BT.470-6 System M",
 		[5] = "ITU-R BT.470-6 System B, G",
 		[6] = "ITU-R BT.601-6 525 or 625",
@@ -1947,12 +1957,15 @@ static void parse_vui_parameters(Edge264Decoder *dec, Edge264SeqParameterSet *sp
 		[13] = "IEC 61966-2-1 sRGB or sYCC",
 		[14] = "ITU-R BT.2020-2 (10 bit system)",
 		[15] = "ITU-R BT.2020-2 (12 bit system)",
-		[16] = "Society of Motion Picture and Television Engineers ST 2084",
+		[16] = "Society of Motion Picture and Television Engineers ST 2084 (PQ)",
 		[17] = "Society of Motion Picture and Television Engineers ST 428-1",
+		[18] = "ARIB STD-B67 (HLG)",
 	};
 	static const char * const matrix_coefficients_names[] = {
-		[0 ... 12] = "Unknown",
+		[0 ... 18] = "Reserved",
+		[0] = "GBR",
 		[1] = "Kr = 0.2126; Kb = 0.0722",
+		[2] = "Unspecified",
 		[4] = "Kr = 0.30; Kb = 0.11",
 		[5 ... 6] = "Kr = 0.299; Kb = 0.114",
 		[7] = "Kr = 0.212; Kb = 0.087",
@@ -1960,19 +1973,30 @@ static void parse_vui_parameters(Edge264Decoder *dec, Edge264SeqParameterSet *sp
 		[9] = "Kr = 0.2627; Kb = 0.0593 (non-constant luminance)",
 		[10] = "Kr = 0.2627; Kb = 0.0593 (constant luminance)",
 		[11] = "Y'D'zD'x",
+		[12] = "Chromaticity-derived (non-constant luminance)",
+		[13] = "Chromaticity-derived (constant luminance)",
+		[14] = "ICtCp",
+		[15] = "IPT-C2",
+		[16] = "YCgCo-Re",
+		[17] = "YCgCo-Ro",
 	};
 	
 	if (get_u1(&dec->gb)) {
 		int aspect_ratio_idc = get_uv(&dec->gb, 8);
-		unsigned sar = (aspect_ratio_idc == 255) ? get_uv(&dec->gb, 32) : ratio2sar[aspect_ratio_idc & 31];
-		int sar_width = sar >> 16;
-		int sar_height = sar & 0xffff;
-		log_dec(dec, "    aspect_ratio: {idc: %u, width: %u, height: %u}\n",
-			aspect_ratio_idc, sar_width, sar_height);
+		unsigned sar = (aspect_ratio_idc == 255) ? get_uv(&dec->gb, 32) : ratio2sar[mins(aspect_ratio_idc, 31)];
+		log_dec(dec, "    aspect_ratio_idc: %u\n",
+			aspect_ratio_idc);
+		if (sar || aspect_ratio_idc == 255)
+			log_dec(dec, "    sar_width: %u%s\n"
+				"    sar_height: %u%s\n",
+				sar >> 16, aspect_ratio_idc < 255 ? " # inferred" : "",
+				sar & 0xffff, aspect_ratio_idc < 255 ? " # inferred" : "");
 	}
-	int overscan_appropriate_flag = get_u1(&dec->gb) ? get_u1(&dec->gb) : -1;
-	log_dec(dec, "    overscan_appropriate_flag: %d\n",
-		overscan_appropriate_flag);
+	if (get_u1(&dec->gb)) {
+		int overscan_appropriate_flag = get_u1(&dec->gb);
+		log_dec(dec, "    overscan_appropriate_flag: %u\n",
+			overscan_appropriate_flag);
+	}
 	if (get_u1(&dec->gb)) {
 		int video_format = get_uv(&dec->gb, 3);
 		int video_full_range_flag = get_u1(&dec->gb);
@@ -1989,19 +2013,20 @@ static void parse_vui_parameters(Edge264Decoder *dec, Edge264SeqParameterSet *sp
 				"    transfer_characteristics: %u # %s\n"
 				"    matrix_coefficients: %u # %s\n",
 				colour_primaries, colour_primaries_names[mins(colour_primaries, 23)],
-				transfer_characteristics, transfer_characteristics_names[mins(transfer_characteristics, 18)],
-				matrix_coefficients, matrix_coefficients_names[mins(matrix_coefficients, 12)]);
+				transfer_characteristics, transfer_characteristics_names[mins(transfer_characteristics, 19)],
+				matrix_coefficients, matrix_coefficients_names[mins(matrix_coefficients, 18)]);
 		}
 	}
 	if (get_u1(&dec->gb)) {
 		int chroma_sample_loc_type_top_field = get_ue16(&dec->gb, 5);
 		int chroma_sample_loc_type_bottom_field = get_ue16(&dec->gb, 5);
-		log_dec(dec, "    chroma_sample_loc: {top: %u, bottom: %u}\n",
+		log_dec(dec, "    chroma_sample_loc_type: {top_field: %u, bottom_field: %u}\n",
 			chroma_sample_loc_type_top_field, chroma_sample_loc_type_bottom_field);
 	}
 	if (get_u1(&dec->gb)) {
-		sps->num_units_in_tick = maxu(get_uv(&dec->gb, 32), 1);
-		sps->time_scale = maxu(get_uv(&dec->gb, 32), 1);
+		sps->num_units_in_tick = get_uv(&dec->gb, 32);
+		sps->time_scale = get_uv(&dec->gb, 32);
+		dec->gb.oob |= sps->num_units_in_tick == 0 || sps->time_scale == 0;
 		int fixed_frame_rate_flag = get_u1(&dec->gb);
 		log_dec(dec, "    num_units_in_tick: %u\n"
 			"    time_scale: %u\n"
@@ -2032,13 +2057,13 @@ static void parse_vui_parameters(Edge264Decoder *dec, Edge264SeqParameterSet *sp
 		int motion_vectors_over_pic_boundaries_flag = get_u1(&dec->gb);
 		log_dec(dec, "    motion_vectors_over_pic_boundaries_flag: %u\n",
 			motion_vectors_over_pic_boundaries_flag);
-		int RawMbBits = (256 + (64 << sps->fmt.chroma_format_idc & ~64)) * sps->fmt.bit_depth;
+		int RawMbBits = 256 * sps->fmt.bit_depth + (64 << sps->fmt.chroma_format_idc & ~64) * BitDepth_C;
 		int max_bytes_per_pic_denom = get_ue16(&dec->gb, 16);
 		if (max_bytes_per_pic_denom)
-			log_dec(dec, "    max_bytes_per_pic: %u\n", (sps->pic_width_in_mbs * sps->pic_height_in_mbs * RawMbBits) / (8 * max_bytes_per_pic_denom));
+			log_dec(dec, "    MaxBytesPerPic: %u\n", (sps->pic_width_in_mbs * sps->pic_height_in_mbs * RawMbBits) / (8 * max_bytes_per_pic_denom));
 		int max_bits_per_mb_denom = get_ue16(&dec->gb, 16);
 		if (max_bits_per_mb_denom)
-			log_dec(dec, "    max_bits_per_mb: %u\n", (128 + RawMbBits) / max_bits_per_mb_denom);
+			log_dec(dec, "    MaxBitsPerMb: %u\n", (128 + RawMbBits) / max_bits_per_mb_denom);
 		int log2_max_mv_length_horizontal = get_ue16(&dec->gb, 16);
 		int log2_max_mv_length_vertical = get_ue16(&dec->gb, 16);
 		// we don't enforce MaxDpbFrames here since violating the level is harmless
@@ -2070,11 +2095,11 @@ static void parse_vui_parameters(Edge264Decoder *dec, Edge264SeqParameterSet *sp
  */
 static void parse_mvc_vui_parameters_extension(Edge264Decoder *dec, Edge264SeqParameterSet *sps)
 {
-	log_dec(dec, "  vui_mvc_operation_points:\n");
+	log_dec(dec, "  mvc_vui_parameters:\n");
 	for (int i = get_ue16(&dec->gb, 1023); i-- >= 0;) {
 		int temporal_id = get_uv(&dec->gb, 3);
 		log_dec(dec, "  - temporal_id: %u\n"
-			"    target_views: [", temporal_id);
+			"    view_id: [", temporal_id);
 		for (int j = get_ue16(&dec->gb, 1023); j >= 0; j--) {
 			int view_id = get_ue16(&dec->gb, 1023);
 			log_dec(dec, j ? "%u," : "%u]\n", view_id);
@@ -2090,12 +2115,12 @@ static void parse_mvc_vui_parameters_extension(Edge264Decoder *dec, Edge264SeqPa
 		}
 		int vui_mvc_nal_hrd_parameters_present_flag = get_u1(&dec->gb);
 		if (vui_mvc_nal_hrd_parameters_present_flag) {
-			log_dec(dec, "    vui_mvc_nal_hrd_parameters:\n");
+			log_dec(dec, "    nal_hrd_parameters:\n");
 			parse_hrd_parameters(dec, sps, &sps->nal_hrd_cpb_cnt, "      ");
 		}
 		int vui_mvc_vcl_hrd_parameters_present_flag = get_u1(&dec->gb);
 		if (vui_mvc_vcl_hrd_parameters_present_flag) {
-			log_dec(dec, "    vui_mvc_vcl_hrd_parameters:\n");
+			log_dec(dec, "    vcl_hrd_parameters:\n");
 			parse_hrd_parameters(dec, sps, &sps->vcl_hrd_cpb_cnt, "      ");
 		}
 		if (vui_mvc_nal_hrd_parameters_present_flag | vui_mvc_vcl_hrd_parameters_present_flag) {
@@ -2118,7 +2143,7 @@ static int parse_seq_parameter_set_mvc_extension(Edge264Decoder *dec, int profil
 	int num_views = get_ue16(&dec->gb, 1023) + 1;
 	for (int i = 0; i < num_views; i++) {
 		int view_id = get_ue16(&dec->gb, 1023);
-		log_dec(dec, i ? ",%u" : "  view_ids: [%u", view_id);
+		log_dec(dec, i ? ",%u" : "  view_id: [%u", view_id);
 	}
 	log_dec(dec, "]%s\n", unsup_if(num_views != 2));
 	if (num_views != 2) {
@@ -2127,32 +2152,24 @@ static int parse_seq_parameter_set_mvc_extension(Edge264Decoder *dec, int profil
 	}
 	
 	// inter-view refs are ignored since we always add them anyway
-	int num_anchor_refs_l0 = get_ue16(&dec->gb, 1);
-	if (num_anchor_refs_l0)
-		get_ue16(&dec->gb, 1023);
-	int num_anchor_refs_l1 = get_ue16(&dec->gb, 1);
-	if (num_anchor_refs_l1)
-		get_ue16(&dec->gb, 1023);
-	int num_non_anchor_refs_l0 = get_ue16(&dec->gb, 1);
-	if (num_non_anchor_refs_l0)
-		get_ue16(&dec->gb, 1023);
-	int num_non_anchor_refs_l1 = get_ue16(&dec->gb, 1);
-	if (num_non_anchor_refs_l1)
-		get_ue16(&dec->gb, 1023);
-	log_dec(dec, "  num_anchor_refs: {l0: %u, l1: %u}\n"
-		"  num_non_anchor_refs: {l0: %u, l1: %u}\n"
-		"  level_values_signalled:\n",
-		num_anchor_refs_l0, num_anchor_refs_l1,
-		num_non_anchor_refs_l0, num_non_anchor_refs_l1);
+	for (int i = 0; i < 4; i++) { // anchor l0/l1 then non-anchor l0/l1
+		log_dec(dec, i == 0 ? "  anchor_ref: {l0: [" : i == 2 ? "  non_anchor_ref: {l0: [" : ", l1: [");
+		if (get_ue16(&dec->gb, 1)) { // num_anchor_refs_lX or num_non_anchor_refs_lX
+			int ref_view_id = get_ue16(&dec->gb, 1023);
+			log_dec(dec, "%u", ref_view_id);
+		}
+		log_dec(dec, i % 2 ? "]}\n" : "]");
+	}
+	log_dec(dec, "  level_values_signalled:\n");
 	
 	// level values and operation points are similarly ignored
 	for (int i = get_ue16(&dec->gb, 63); i >= 0; i--) {
 		int level_idc = get_uv(&dec->gb, 8);
-		log_dec(dec, "  - idc: %.1f\n"
-			"    operation_points: [", (float)level_idc / 10);
+		log_dec(dec, "  - level_idc: %u # %.1f\n"
+			"    applicable_ops: [", level_idc, (float)level_idc / 10);
 		for (int j = get_ue16(&dec->gb, 1023); j >= 0; j--) {
 			int applicable_op_temporal_id = get_uv(&dec->gb, 3);
-			log_dec(dec, "{temporal_id: %u, target_views: [", applicable_op_temporal_id);
+			log_dec(dec, "{temporal_id: %u, target_view_id: [", applicable_op_temporal_id);
 			for (int k = get_ue16(&dec->gb, 1023); k >= 0; k--) {
 				int applicable_op_target_view_id = get_ue16(&dec->gb, 1023);
 				log_dec(dec, k ? "%u," : "%u], num_views: ", applicable_op_target_view_id);
@@ -2241,18 +2258,21 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 		.weightScale8x8_v = {[0 ... 23] = {16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16}},
 	};
 	int ret = 0;
+	int BitDepth_C = 8;
 	
 	// Profiles are only useful to initialize max_num_reorder_frames/max_dec_frame_buffering.
 	int profile_idc = get_uv(&dec->gb, 8);
 	unsigned constraint_set_flags = get_uv(&dec->gb, 8);
 	int level_idc = get_uv(&dec->gb, 8);
-	get_ue16(&dec->gb, 31); // seq_parameter_set_id is ignored until useful cases arise
+	int seq_parameter_set_id = get_ue16(&dec->gb, 31); // ignored until useful cases arise
 	log_dec(dec, "  profile_idc: %u # %s%s\n"
 		"  constraint_set_flags: [%u,%u,%u,%u,%u,%u]\n"
-		"  level_idc: %.1f\n",
+		"  level_idc: %u # %.1f\n"
+		"  seq_parameter_set_id: %u\n",
 		profile_idc, profile_idc_names[profile_idc], unsup_if(dec->nal_unit_type == 15 && (profile_idc != 118 && profile_idc != 128)),
 		constraint_set_flags >> 7, (constraint_set_flags >> 6) & 1, (constraint_set_flags >> 5) & 1, (constraint_set_flags >> 4) & 1, (constraint_set_flags >> 3) & 1, (constraint_set_flags >> 2) & 1,
-		(float)level_idc / 10);
+		level_idc, (float)level_idc / 10,
+		seq_parameter_set_id);
 	
 	if (profile_idc != 66 && profile_idc != 77 && profile_idc != 88) {
 		sps.ChromaArrayType = sps.fmt.chroma_format_idc = get_ue16(&dec->gb, 3);
@@ -2270,7 +2290,7 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 		sps.fmt.bit_depth = 8 + get_ue16(&dec->gb, 6);
 		if (sps.fmt.bit_depth > 8)
 			ret = EDGE264_NOTSUP, dec->nal_text = "bit depth above 8";
-		int BitDepth_C = 8 + get_ue16(&dec->gb, 6);
+		BitDepth_C = 8 + get_ue16(&dec->gb, 6);
 		if (BitDepth_C != sps.fmt.bit_depth)
 			ret = EDGE264_NOTSUP, dec->nal_text = "different luma and chroma bit depths";
 		sps.qpprime_y_zero_transform_bypass_flag = get_u1(&dec->gb);
@@ -2317,7 +2337,7 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 		log_dec(dec, "  delta_pic_order_always_zero_flag: %u\n"
 			"  offset_for_non_ref_pic: %d\n"
 			"  offset_for_top_to_bottom_field: %d\n"
-			"  offsets_for_ref_frames: [",
+			"  offset_for_ref_frame: [",
 			sps.delta_pic_order_always_zero_flag,
 			sps.offset_for_non_ref_pic,
 			sps.offset_for_top_to_bottom_field);
@@ -2370,12 +2390,13 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 	}
 	log_dec(dec, "  max_num_ref_frames: %u\n"
 		"  gaps_in_frame_num_value_allowed_flag: %u\n"
-		"  pic_size_in_mbs: {width: %u, height: %u}\n"
+		"  pic_width_in_mbs: %u\n"
+		"  pic_height_in_map_units: %u\n"
 		"  frame_mbs_only_flag: %u%s\n",
 		sps.max_num_ref_frames,
 		sps.gaps_in_frame_num_value_allowed_flag,
 		sps.pic_width_in_mbs,
-		sps.pic_height_in_mbs,
+		pic_height_in_map_units,
 		sps.frame_mbs_only_flag, unsup_if(!sps.frame_mbs_only_flag));
 	if (sps.frame_mbs_only_flag == 0) {
 		sps.mb_adaptive_frame_field_flag = get_u1(&dec->gb);
@@ -2408,7 +2429,7 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 	
 	if (get_u1(&dec->gb)) {
 		log_dec(dec, "  vui_parameters:\n");
-		parse_vui_parameters(dec, &sps);
+		parse_vui_parameters(dec, &sps, BitDepth_C);
 	} else {
 		log_dec(dec, "  max_num_reorder_frames: %u # inferred\n"
 			"  max_dec_frame_buffering: %u # inferred\n",

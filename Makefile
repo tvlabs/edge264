@@ -44,7 +44,7 @@
 #   OBJFLAGS    - extra flags passed when generating object files
 #   LIBFLAGS    - extra flags passed when generating library files
 #   EXEFLAGS    - extra flags passed when generating executable files
-#   BUILDTOOLS  — build the extra tools (check, test): yes|no (default: yes)
+#   BUILDTOOLS  — build the extra tools (check, test, examples): yes|no (default: yes)
 #   V           — verbose build output: yes|no (default: yes)
 #   PY          — Python interpreter (default: python3)
 #   FILES       — space-separated .264 files for genyuv (default: conformance/)
@@ -257,7 +257,7 @@ else ifeq ($(OS),windows)
   override LIBFLAGS := -shared $(LDFLAGS) $(LIBFLAGS)
 else ifeq ($(OS),wasm)
   # threads must exist before a blocking call from the main thread, so create as many as n_threads=0 uses (append LIBFLAGS=-sPTHREAD_POOL_SIZE=N to change it)
-  override LIBFLAGS := '-sPTHREAD_POOL_SIZE=Math.min(navigator.hardwareConcurrency*2,16)' -sEXPORTED_FUNCTIONS=_malloc,_free,_edge264_version,_edge264_version_string,_edge264_find_start_code,_edge264_open,_edge264_close,_edge264_end_access_unit,_edge264_end_sequence,_edge264_end_stream,_edge264_discard_frames,_edge264_decode_nal,_edge264_get_frame $(LDFLAGS) $(LIBFLAGS)
+  override LIBFLAGS := '-sPTHREAD_POOL_SIZE=Math.min(navigator.hardwareConcurrency*2,16)' -sEXPORTED_FUNCTIONS=_malloc,_free,_edge264_version,_edge264_version_string,_edge264_find_start_code,_edge264_open,_edge264_close,_edge264_end_access_unit,_edge264_end_sequence,_edge264_end_stream,_edge264_discard_frames,_edge264_decode_nal,_edge264_get_frame -sINCOMING_MODULE_JS_API=onRuntimeInitialized $(LDFLAGS) $(LIBFLAGS)
 endif
 
 # ---- Linker flags for the executables ----------------------------------------
@@ -305,6 +305,10 @@ _VERSION_DEFS := $(if $(_COMMIT_ID),-DCOMMIT_ID=$(call _cstring,$(_COMMIT_ID))) 
   -DVARIANTS=$(call _cstring,$(VARIANTS)) \
   -DCFLAGS=$(call _cstring,$(strip $(CPPFLAGS) $(CFLAGS) $(OBJFLAGS)))
 
+# ---- Examples (which need sockets or loading SDL2 at runtime) ----------------
+_EXAMPLE_NAMES := play_mp4 play_m2ts play_bluray3d play_rtp thumbnail
+_EXAMPLES := $(if $(findstring wasm,$(OS)),,$(addsuffix $(_EXE),$(_EXAMPLE_NAMES)))
+
 # ---- Verbose mode ------------------------------------------------------------
 Q = $(if $(findstring yes,$(V)),,@)
 
@@ -314,7 +318,7 @@ Q = $(if $(findstring yes,$(V)),,@)
 # ==============================================================================
 
 .PHONY: all
-all: $(_LIBNAME) $(if $(findstring yes,$(BUILDTOOLS)),edge264_check$(_EXE) edge264_test$(_EXE))
+all: $(_LIBNAME) $(if $(findstring yes,$(BUILDTOOLS)),edge264_check$(_EXE) edge264_test$(_EXE) $(_EXAMPLES))
 
 # ---- Library -----------------------------------------------------------------
 $(_LIBNAME): $(_OBJNAMES)
@@ -334,6 +338,11 @@ edge264_check$(_EXE): edge264.h src/* $(_LIBNAME)
 edge264_test$(_EXE): src/edge264_test.c edge264.h src/edge264_internal.h $(_LIBNAME)
 	$(call check_cmd,CCLD)
 	$(Q)$(CCLD) src/edge264_test.c $(CPPFLAGS) $(CFLAGS) $(EXEFLAGS) -o $@
+
+# ---- Examples ----------------------------------------------------------------
+$(_EXAMPLES): %$(_EXE): examples/%.c examples/common.h edge264.h $(_LIBNAME)
+	$(call check_cmd,CCLD)
+	$(Q)$(CCLD) $< $(CPPFLAGS) $(CFLAGS) $(EXEFLAGS) $(if $(findstring windows,$(OS)),-lws2_32) -o $@
 
 # ---- Object files ------------------------------------------------------------
 edge264.o: edge264.h src/* $(wildcard .git/index)
@@ -399,7 +408,7 @@ uninstall:
 # ==============================================================================
 .PHONY: clean clear
 clean clear:
-	$(Q)$(_RM) edge264_test edge264_test.exe edge264_test.js edge264_test.wasm edge264_check edge264_check.exe edge264_check.js edge264_check.wasm edge264*.o libedge264.a edge264.$(_MAJOR).dll edge264.js edge264.wasm libedge264.$(_MAJOR).dylib libedge264-universal.$(_MAJOR).dylib libedge264.so libedge264.so.$(_MAJOR)
+	$(Q)$(_RM) $(_EXAMPLE_NAMES) $(addsuffix .exe,$(_EXAMPLE_NAMES)) edge264_test edge264_test.exe edge264_test.js edge264_test.wasm edge264_check edge264_check.exe edge264_check.js edge264_check.wasm edge264*.o libedge264.a edge264.$(_MAJOR).dll edge264.js edge264.wasm libedge264.$(_MAJOR).dylib libedge264-universal.$(_MAJOR).dylib libedge264.so libedge264.so.$(_MAJOR)
 
 
 # ==============================================================================

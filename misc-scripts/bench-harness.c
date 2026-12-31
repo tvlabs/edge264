@@ -70,7 +70,7 @@ int main(int argc, char *argv[]) {
 	do {
 		int64_t t0 = now_ns(CLOCK_THREAD_CPUTIME_ID);
 		if (nal < end0) {
-			res = edge264_decode_nal(dec, nal, nal_size, NULL, NULL);
+			res = edge264_decode_nal(dec, nal, nal_size, NULL, 0);
 			if (res < EDGE264_FULL) {
 				nal += nal_size + 3;
 				nal_size = nal < end0 ? edge264_find_start_code(nal, end0 - nal, 0) : 0;

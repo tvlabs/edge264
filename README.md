@@ -13,11 +13,11 @@ It grew up as a research effort on new software engineering practices, and is no
 
 # Why edge264
 
-* **Fast:** SIMD code for x86, ARM and WebAssembly, and frames decoded in parallel on all cores.
+* **Fast:** portable SIMD code tuned for x86, ARM and WebAssembly, and frames decoded in parallel on all cores.
 * **Small:** about 12,400 lines of C, compiled to a 180 KB library (on ARM64, without logs), no dependencies.
 * **3D ready:** decodes both views of MVC streams (Stereo High profile), as used by Blu-ray 3D.
 * **Easy to integrate:** one header with 11 functions, optional callbacks for memory, logs and format changes.
-* **Tested:** matches the reference decoder on all supported conformance streams, and checks many corner cases.
+* **Tested:** matches the reference decoder on supported conformance streams, and checks many corner cases.
 * **Constantly improving:** it experiments with new programming techniques to keep pushing performance and robustness (see [FOSDEM'24](https://fosdem.org/2024/schedule/event/fosdem-2024-2931-innovations-in-h-264-avc-software-decoding-architecture-and-optimization-of-a-block-based-video-decoder-to-reach-10-faster-speed-and-3x-code-reduction-over-the-state-of-the-art-/), [FOSDEM'25](https://fosdem.org/2025/schedule/event/fosdem-2025-5455-more-innovations-in-h-264-avc-software-decoding/) and [FOSDEM'26](https://fosdem.org/2026/schedule/event/ADXJMU-innovations-with-yaml-cabac-simd-in-h264-decoding/)).
 
 Use a hardware decoder on your device if it already covers your needs.
@@ -50,7 +50,7 @@ Below is an overview of optional features versus Baseline (**BP**), Extended (**
 | Max. number of views | 1 | 1 | 1 | 1 | 2 | 2 |
 | Multithreaded decoding | | | | | | ✓ |
 
-It runs on **Windows**, **macOS**, **Linux** and **WebAssembly**, all covered by automated tests. Processor support depends on the compiler used (GNU GCC or LLVM Clang). edge264 can choose among 4 backends, the last one supporting every other little-endian CPU by relying on [Clang vector extensions](https://clang.llvm.org/docs/LanguageExtensions.html#vectors-and-extended-vectors).
+It runs on **Windows**, **macOS**, **Linux** and **WebAssembly**, all covered by automated tests. It can also be compiled for Android and iOS, without tests yet. Processor support depends on the compiler used (GNU GCC or LLVM Clang). edge264 can choose among 4 backends, the last one supporting every other little-endian CPU by relying on [Clang vector extensions](https://clang.llvm.org/docs/LanguageExtensions.html#vectors-and-extended-vectors).
 
 | Compiler | Intel x86/x64 | ARM32/64+NEON | WASM32/64 v2+ | Other ISAs |
 |-|-|-|-|-|
@@ -78,7 +78,13 @@ make conformance # optional, download the conformance streams (~270 MB) for the 
 make check # optional, run all tests (takes a few seconds)
 ```
 
-You can find lists of targets and options and what they do in the [Makefile](Makefile). To install the library and header, run `make install` (honors `PREFIX`, which defaults to `/usr/local`, and `DESTDIR`).
+You can find lists of targets and options and what they do in the [Makefile](Makefile). To install the library and header, run `make install` (honors `PREFIX`, which defaults to `/usr/local`, and `DESTDIR`), then compile your application with:
+
+```sh
+cc main.c -ledge264 # or $(pkg-config --cflags --libs edge264) with another PREFIX
+```
+
+On Windows, use [MSYS2](https://www.msys2.org/) with the packages `make` and `mingw-w64-x86_64-gcc`. MSVC cannot compile edge264, as it lacks GNU extensions.
 
 ## CMake integration
 
@@ -104,7 +110,7 @@ target_link_libraries(my_app PRIVATE edge264::edge264)
 The `VARIANTS` option allows shipping multiple builds inside a single library file. It is intended for distribution packages that must run efficiently across a wide range of x86 CPUs: the library detects the host ISA level at runtime and dispatches to the fastest available implementation. They are *not* needed for a native single-machine build, where `-march=native` already picks the best code path at compile time. For example:
 
 ```sh
-make CFLAGS="-march=x86-64" VARIANTS=x86-64-v2,x86-64-v3 BUILDTOOLS=no
+make CFLAGS="-march=x86-64" VARIANTS=x86-64-v2,x86-64-v3,logs BUILDTOOLS=no
 ```
 
 ## WebAssembly
@@ -118,7 +124,7 @@ The WebAssembly library is currently built with threads, so web pages must be [c
 
 # Example code
 
-Here is a complete example that opens an input file in Annex B byte stream format from command line, and dumps its decoded frames in planar YUV order to standard output. See [edge264_test.c](src/edge264_test.c) for a more complete example which can also display frames.
+Here is a complete example that opens an input file in Annex B byte stream format from command line, and dumps its decoded frames in planar YUV order to standard output.
 
 ```c
 #include <fcntl.h>
@@ -144,7 +150,7 @@ int main(int argc, char *argv[]) {
     int res = 0;
     while (res != EDGE264_BADPARAM && res != EDGE264_NOMEM) {
         if (nal < end) {
-            res = edge264_decode_nal(dec, nal, size, NULL, NULL);
+            res = edge264_decode_nal(dec, nal, size, NULL, 0);
             if (res <= EDGE264_AVAILFRAME) { // the NAL was consumed
                 nal += size + 3;
                 size = nal < end ? edge264_find_start_code(nal, end - nal, 0) : 0;
@@ -156,6 +162,8 @@ int main(int argc, char *argv[]) {
         }
         if (res == EDGE264_AVAILFRAME || res == EDGE264_FULL) {
             if (edge264_get_frame(dec, &frm) == 0) {
+                if (frm.fmt.chroma_format_idc != 1 || frm.fmt.bit_depth != 8)
+                    break; // later versions may support more formats
                 for (int y = 0; y < frm.fmt.height; y++)
                     write(1, frm.samples[0] + y * frm.fmt.stride_luma, frm.fmt.width);
                 for (int y = 0; y < frm.fmt.height / 2; y++)
@@ -172,29 +180,58 @@ int main(int argc, char *argv[]) {
 }
 ```
 
+The following examples are more complete, their headers explain how to test them:
+* [play_mp4.c](examples/play_mp4.c) - play an MP4 file, with timestamps and seeking
+* [play_m2ts.c](examples/play_m2ts.c) - play an MPEG-2 TS broadcast, joined midway and with lost packets
+* [play_bluray3d.c](examples/play_bluray3d.c) - play both views of a Blu-ray 3D (`.ssif` or `.m2ts` files)
+* [play_rtp.c](examples/play_rtp.c) - play a live RTP stream with the lowest latency
+* [play_wasm.html](examples/play_wasm.html) - play a video in a web page with WebAssembly
+* [thumbnail.c](examples/thumbnail.c) - extract an image from an MP4 file
 
-# Use cases
 
-* **Low latency:** make sure the encoder signals `max_num_reorder_frames` or at least its `level`, set `min_reorder_depth` to -1, call `edge264_end_access_unit` after each frame sent.
-* **File decoding:** map local files with `mmap` and set `EDGE264_SET_NONALCOPY` to avoid copying NALs, use default settings to let `min_reorder_depth` scale with threads, main thread loops on NALs and gets one frame per `EDGE264_AVAILFRAME`, no need to split frame handling off the main thread.
-* **Maximum speed:** set both `n_threads` and `min_reorder_depth` to 16, at the cost of more memory.
-* **Transcoding:** pass timestamps in `frame_ref`, and use `frame_flags` as hints for the encoder.
-* **Seeking:** call `edge264_discard_frames`, restart from the last key frame before the target (no need to resend the parameter sets if unchanged), and ignore the frames returned until the one with the target timestamp in `frame_ref`.
-* **Previews:** set `n_threads` to 1, send a key frame with its SPS and PPS, call `edge264_end_sequence`, get the frame.
-* **Joining a stream midway:** send all NALs as they come (slices are rejected until the first SPS and PPS), and ignore the frames returned until one has neither `EDGE264_FRM_HASPSLICE` nor `EDGE264_FRM_HASBSLICE`, or until a timeout since streams with intra refresh have no such frame. With WebRTC, request a key frame first.
-* **Finding key frames:** look for NALs with `(buf[0] & 31) == 5`, or for frames without P or B slices.
-* **Trick play:** send parameter sets and reference frames (`(buf[0] >> 5) > 0`, fast) or parameter sets and key frames (fastest), draining with `edge264_end_sequence` after each frame.
-* **Limiting memory use:** set `min_reorder_depth` to -1, set `max_level` for untrusted sources (10 times level from https://en.wikipedia.org/wiki/H.264#Levels), make multiple `edge264_get_frame` calls after each input frame if you can buffer to keep a smooth playback.
-* **Falling behind real time:** skip NALs with `buf[0] == 1` (in 2D), or even all until the next keyframe/IDR.
-* **Dynamic format changes:** the SPS NAL containing the new format will drain all stored frames and return `EDGE264_FULL` until all are fetched or discarded, then when all frames are gone the `edge264_decode_nal` call consumes the SPS NAL and calls `format_cb`, then after enough buffering each output frame also reports the new format in `fmt`.
-* **Detecting MVC:** check `EDGE264_FMT_MVC` in the `fmt.flags` of each frame (or use `format_cb`).
-* **Alternating 2D and 3D:** 3D is enabled at reception of the first Subset SPS, and reset manually with `edge264_end_stream`.
-* **Decoding only the base view of MVC:** do not send NALs of types 14, 15 and 20 (`buf[0] & 31`).
-* **Reading MP4 or MKV files:** remove the length before each NAL, and send the SPS and PPS of `avcC` first.
-* **Handling damaged streams:** keep sending NALs, and after a frame with `EDGE264_FRM_CONCEALED` or `EDGE264_FRM_MISSINGREF` expect visible errors until the next one without P or B slices.
-* **Handling unsupported streams:** set `log_verbosity` to 1, a SPS or PPS returning `EDGE264_NOTSUP` will output a text reason to `log_cb`.
-* **Decoding many streams:** use one decoder for each, with `n_threads` set to 1 if they outnumber your cores.
-* **Chaining files:** call `edge264_end_stream` between them, `display_order` will keep increasing.
+# How-tos
+
+**Low latency:** make sure the encoder signals `max_num_reorder_frames` or at least its `level`, set `min_reorder_depth` to -1, call `edge264_end_access_unit` after each frame sent.
+
+**File decoding:** map local files with `mmap` and set `EDGE264_SET_NONALCOPY` to avoid copying NALs, use default settings to let `min_reorder_depth` scale with threads, main thread loops on NALs and gets one frame per `EDGE264_AVAILFRAME`, no need to split frame handling off the main thread.
+
+**Maximum speed:** set both `n_threads` and `min_reorder_depth` to 16, at the cost of more memory.
+
+**Transcoding:** pass timestamps in `frame_ref`, and use `frame_flags` as hints for the encoder.
+
+**Seeking:** call `edge264_discard_frames`, restart from the last key frame before the target (no need to resend the parameter sets if unchanged), and ignore the frames returned until the one with the target timestamp in `frame_ref`.
+
+**Previews:** set `n_threads` to 1, send a key frame with its SPS and PPS, call `edge264_end_sequence`, get the frame.
+
+**Joining a stream midway:** send all NALs as they come (slices are rejected until the first SPS and PPS), and ignore the frames returned until one has neither `EDGE264_FRM_HASPSLICE` nor `EDGE264_FRM_HASBSLICE`, or until a timeout since streams with intra refresh have no such frame. With WebRTC, request a key frame first.
+
+**Finding key frames:** look for NALs with `(buf[0] & 31) == 5`, or for frames without P or B slices.
+
+**Trick play:** send parameter sets and reference frames (`(buf[0] >> 5) > 0`, faster playback), or parameter sets and key frames (fastest playback). Only with key frames, call `edge264_end_sequence` after each one to get it at once, since it drops the references that other frames need.
+
+**Limiting memory use:** set `min_reorder_depth` to -1, set `max_level` for untrusted sources (10 times the level from [reference table](https://en.wikipedia.org/wiki/H.264#Levels)), make multiple `edge264_get_frame` calls after each input frame if you can buffer to keep a smooth playback.
+
+**Falling behind real time:** skip NALs with `buf[0] == 1` (in 2D), or even all until the next keyframe/IDR.
+
+**Dynamic format changes:** the SPS NAL containing the new format will drain all stored frames and return `EDGE264_FULL` until all are fetched or discarded, then when all frames are gone the `edge264_decode_nal` call consumes the SPS NAL and calls `format_cb`, then after enough buffering each output frame also reports the new format in `fmt`.
+
+**Detecting MVC:** check `EDGE264_FMT_MVC` in the `fmt.flags` of each frame (or use `format_cb`).
+
+**Alternating 2D and 3D (e.g. menus in Blu-ray 3D):** 3D is enabled at reception of the first Subset SPS, and reset manually with `edge264_end_stream`.
+
+**Decoding only the base view of MVC:** do not send NALs of types 14, 15 and 20 (`buf[0] & 31`).
+
+**Reading MP4 or MKV files:** remove the length before each NAL, and send the SPS and PPS of `avcC` first.
+
+**Handling damaged streams:** keep sending NALs, and after a frame with `EDGE264_FRM_CONCEALED` or `EDGE264_FRM_MISSINGREF` expect visible errors until the next one without P or B slices.
+
+**Handling unsupported streams:** set `EDGE264_SET_LOGRESULTS`, a SPS or PPS returning `EDGE264_NOTSUP` will output a text reason to `log_cb`.
+
+**Getting the frame rate, aspect ratio or colours:** set `EDGE264_SET_LOGSPS` and look for their lines in `log_cb`, for example `sscanf(strstr(log, "time_scale:"), "time_scale: %u", &num)`. Lines are missing when the stream does not specify them. The frame rate is `time_scale / (num_units_in_tick * 2)`.
+
+**Decoding many streams:** use one decoder for each, with `n_threads` set to 1 if they outnumber your cores.
+
+**Chaining files:** call `edge264_end_stream` between them, `display_order` will keep increasing.
 
 
 # API reference
@@ -206,6 +243,12 @@ The API may still change before the 1.0 freeze (see the [roadmap](#roadmap)). Di
 
 ```c
 #define EDGE264_SET_NONALCOPY (1 << 0) // don't copy frame NALs when nal_cb==NULL (must thus be valid until their frame is returned)
+#define EDGE264_SET_LOGRESULTS (1 << 1) // log the result of each NAL
+#define EDGE264_SET_LOGSPS (1 << 2) // log SPS NALs, including VUI fields (frame rate, aspect ratio, colours...)
+#define EDGE264_SET_LOGSEI (1 << 3) // log SEI messages
+#define EDGE264_SET_LOGHEADERS (1 << 4) // log all NAL headers (+LOGSPS)
+#define EDGE264_SET_LOGMBS (1 << 5) // log all macroblocks (+LOGHEADERS, very large)
+#define EDGE264_SET_LOGTIMINGS (1 << 6) // log the decoding time and result of each slice
 
 #define EDGE264_FMT_MVC (1 << 0) // two views, given in samples_mvc
 
@@ -242,7 +285,7 @@ typedef void *(*Edge264AllocCb)(void *alloc_ctx, size_t size, size_t align, void
 typedef void (*Edge264FreeCb)(void *alloc_ctx, void *ptr, void *alloc_ref);
 
 typedef struct Edge264Settings {
-	Edge264LogCb log_cb; // receives one YAML block per NAL/SEI/macroblock
+	Edge264LogCb log_cb; // receives one YAML block per NAL/SEI/macroblock/slice, selected by EDGE264_SET_LOG* flags
 	void *log_ctx;
 	Edge264NalCb nal_cb; // gives back each NAL consumed (NULL: internal copies when NONALCOPY is not set)
 	void *nal_ctx;
@@ -254,9 +297,8 @@ typedef struct Edge264Settings {
 	uint32_t flags; // EDGE264_SET_* flags
 	uint8_t n_threads; // 0: auto, 1: decode on calling thread, 2..16: on worker threads
 	uint8_t max_level; // memory limit in 0..62 (see https://en.wikipedia.org/wiki/H.264#Levels), 0: none, 31: 480p, 42: 1080p, 52: 4K
-	uint8_t log_verbosity; // 0: none, 1: NAL results, 2: +SEI, 3: +NAL headers, 4: +macroblocks
 	int8_t min_reorder_depth; // allow increasing reorder latency, -1: nope, 0: scale with n_threads, 1..16: fixed floor
-	uint8_t reserved[64]; // 0
+	uint8_t reserved[65]; // 0
 } Edge264Settings;
 
 typedef struct Edge264Frame {
@@ -265,7 +307,7 @@ typedef struct Edge264Frame {
 	int64_t display_order; // increasing with get_frame except when flagged OUTOFORDER
 	const uint8_t *samples[3]; // Y/Cb/Cr planes
 	const uint8_t *samples_mvc[3]; // second view with EDGE264_FMT_MVC
-	void *frame_ref; // decode_nal arg from the frame's first accepted slice
+	uint64_t frame_ref; // decode_nal arg from the frame's first accepted slice
 	void *alloc_ref; // returned by alloc_cb for samples
 	void *alloc_ref_mvc;
 	Edge264Format fmt;
@@ -307,11 +349,12 @@ typedef struct Edge264Frame {
 
 > Return codes:
 > * `0` - success
-> * `EDGE264_NOTSUP` - `log_verbosity >= 2` in a library built without the `logs` variant
+> * `EDGE264_NOTSUP` - logging SPSs, SEIs, headers or macroblocks in a library built without the `logs` variant
 > * `EDGE264_BADPARAM` - `pdec == NULL`, an out-of-range field, or only one of `alloc_cb` and `free_cb`
 > * `EDGE264_NOMEM` - a memory allocation or thread creation failed
 
 > Callbacks run on the thread calling the decoder, except `nal_cb` and `log_cb` which may also run on worker threads. They must not call the decoder themselves.
+> * `log_cb` gets lines whose format will not change in later versions, but their order may, and new ones may appear.
 > * `nal_cb` gets the final result of the NAL in `ret`, e.g. `EDGE264_BADSTREAM` for a slice first accepted then found invalid while decoding it. NALs may be given back out of order.
 > * `format_cb` must not keep `format` after it returns.
 > * `alloc_cb` returns a buffer of `size` bytes (always the last `alloc_size`) aligned on `align` bytes (always 16), without initialization needed, or NULL on failure. The buffer holds the Y plane, then the Cb and Cr planes with interleaved rows (`samples[2] == samples[1] + stride_chroma / 2`). The value stored in `*alloc_ref` (NULL by default) is also passed to `free_cb`.
@@ -327,7 +370,7 @@ typedef struct Edge264Frame {
 > * `const uint8_t * buf` - first byte of NAL unit, after the start code (containing `nal_unit_type`)
 > * `size_t size` - number of bytes in the NAL unit
 > * `void * nal_ref` - custom value passed to `nal_cb`
-> * `void * frame_ref` - custom value returned in `Edge264Frame` (e.g. a timestamp)
+> * `uint64_t frame_ref` - custom value returned in `Edge264Frame` (e.g. a timestamp)
 
 > Return codes (the NAL is consumed when at or below `EDGE264_AVAILFRAME`):
 > * `0` - success
@@ -357,7 +400,7 @@ typedef struct Edge264Frame {
 <details>
 <summary><code>void <b>edge264_discard_frames</b>(dec)</code> - discard all stored and pending frames, for use when seeking</summary>
 
-> It interrupts all background processing, and returns without waiting for worker threads, so `nal_cb` may still give back some previous slices later. Parameter sets are kept, so decoding resumes with the next NALs sent.
+> It interrupts all background processing, and returns without waiting for worker threads, so `nal_cb` may still give back some previous slices later. Parameter sets are kept, so decoding resumes with the next key frame sent.
 
 </details>
 
@@ -376,7 +419,7 @@ typedef struct Edge264Frame {
 <details>
 <summary><code>int <b>edge264_end_sequence</b>(dec)</code> - end the current frame and make all remaining frames ready for output</summary>
 
-> Emulates an End of Sequence NAL. All parameter sets are kept. New NALs may be sent right away, their frames come after. Calling it again returns `EDGE264_AVAILFRAME` until all frames are taken.
+> Emulates an End of Sequence NAL. All parameter sets are kept, but not reference frames, so the next frame sent should be a key frame. New NALs may be sent right away, their frames come after. Calling it again returns `EDGE264_AVAILFRAME` until all frames are taken.
 
 > Return codes:
 > * `0` - success
@@ -412,7 +455,7 @@ typedef struct Edge264Frame {
 | `edge264_find_start_code(buf, end, four_byte)` | `edge264_find_start_code(buf, size, four_byte)`, returning an offset instead of a pointer |
 | `edge264_alloc(...)` | `edge264_open(&dec, &settings)`, with one field for each former argument |
 | `n_threads` = 0 or -1 | `n_threads` = 1 or 0 |
-| `log_cb(str, log_arg)` and `log_mbs` | `log_cb(log_ctx, str)` and `log_verbosity` = 4 |
+| `log_cb(str, log_arg)` and `log_mbs` | `log_cb(log_ctx, str)` and `EDGE264_SET_LOGMBS` |
 | `alloc_cb`, for samples and macroblocks | `alloc_cb`, for samples only, returning the buffer |
 | `edge264_decode_NAL(dec, buf, end, unref_cb, unref_arg)` | `edge264_decode_nal(dec, buf, size, nal_ref, frame_ref)`, with `nal_cb` in the settings |
 | `edge264_decode_NAL` with `buf >= end` | `edge264_end_stream(dec)` or `edge264_end_sequence(dec)` |
@@ -438,7 +481,7 @@ Dates are targets, not guarantees. This is a solo project, so any change to a da
 | --- | --- |
 | 2026-11-06 | ✅ Correct frame output order and MVC view pairing on all conformance streams (issues #16 and #32) |
 | 2026-11-20 | ✅ Fixes for wrong output on valid streams; constrained intra prediction, PPS ids ≥ 4, tolerance of common encoder defects |
-| 2026-11-27 | Draft 1.0 API published for feedback |
+| 2026-11-27 | ✅ Draft 1.0 API published for feedback |
 | 2026-12-31 | ✅ Task-based multithreaded decoding, with identical output at any thread count |
 | 2027-01-08 | API freeze, release candidate |
 | 2027-01-22 | Error concealment and performance work merged |

@@ -20,7 +20,7 @@
   nal_unit_type: 7 # Sequence parameter set
   profile_idc: 100 # High
   constraint_set_flags: [0,0,0,0,0,0]
-  level_idc: 1.0
+  level_idc: 10
   chroma_format_idc: 1 # 4:2:0
   bit_depth: {luma: 8, chroma: 8}
   qpprime_y_zero_transform_bypass_flag: 0
@@ -29,7 +29,8 @@
   log2_max_pic_order_cnt_lsb: 6
   max_num_ref_frames: 2
   gaps_in_frame_num_value_allowed_flag: 0
-  pic_size_in_mbs: {width: 1, height: 1}
+  pic_width_in_mbs: 1
+  pic_height_in_map_units: 1
   frame_mbs_only_flag: 1
   direct_8x8_inference_flag: 0
 
@@ -37,15 +38,14 @@
   <<: *sps
   nal_unit_type: 15 # Subset sequence parameter set
   profile_idc: 128 # Stereo High
-  view_ids: [0,1]
-  num_anchor_refs: {l0: 0, l1: 0}
-  num_non_anchor_refs: {l0: 0, l1: 0}
+  view_id: [0,1]
+  anchor_ref: {l0: [], l1: []}
+  non_anchor_ref: {l0: [], l1: []}
   level_values_signalled:
-  - idc: 1.0
-    operation_points: [{temporal_id: 0, target_views: [0,1], num_views: 2}]
+  - level_idc: 10
+    applicable_ops: [{temporal_id: 0, target_view_id: [0,1], num_views: 2}]
 
 - !template &vui # completed with max_num_reorder_frames and max_dec_frame_buffering
-  overscan_appropriate_flag: -1
   pic_struct_present_flag: 0
   motion_vectors_over_pic_boundaries_flag: 1
   log2_max_mv_length_horizontal: 15
@@ -602,9 +602,9 @@
 - {<<: *i, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
 - {<<: *i1, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 6, absolute: 4}}
 # new frame format in SPS and SSPS, returns ENOBUFS then outputs 4 8
-- {<<: *sps, max_num_ref_frames: 1, pic_size_in_mbs: {width: 2, height: 1}, vui_parameters: {<<: *vui, max_num_reorder_frames: 1, max_dec_frame_buffering: 1}}
+- {<<: *sps, max_num_ref_frames: 1, pic_width_in_mbs: 2, pic_height_in_map_units: 1, vui_parameters: {<<: *vui, max_num_reorder_frames: 1, max_dec_frame_buffering: 1}}
 - {<<: *pps}
-- {<<: *ssps, max_num_ref_frames: 1, pic_size_in_mbs: {width: 2, height: 1}, vui_parameters: {<<: *vui, max_num_reorder_frames: 1, max_dec_frame_buffering: 1}}
+- {<<: *ssps, max_num_ref_frames: 1, pic_width_in_mbs: 2, pic_height_in_map_units: 1, vui_parameters: {<<: *vui, max_num_reorder_frames: 1, max_dec_frame_buffering: 1}}
 - {<<: *pps, pic_parameter_set_id: 1}
 # AU POC 0, 2 slices per view
 - {<<: *idr}
@@ -664,9 +664,9 @@
 # max_num_ref_frames=1
 # Expected output: 0 2 4 6 8 10 12 14 16 18 20 22
 
-- {<<: *sps, max_num_ref_frames: 1, pic_size_in_mbs: {width: 11, height: 4}}
+- {<<: *sps, max_num_ref_frames: 1, pic_width_in_mbs: 11, pic_height_in_map_units: 4}
 - {<<: *pps}
-- {<<: *ssps, max_num_ref_frames: 1, pic_size_in_mbs: {width: 11, height: 4}}
+- {<<: *ssps, max_num_ref_frames: 1, pic_width_in_mbs: 11, pic_height_in_map_units: 4}
 - {<<: *pps, pic_parameter_set_id: 1}
 # AU POC 0
 - {<<: *idr_11x4}
@@ -1652,7 +1652,7 @@
 # max_num_reorder_frames=0, max_dec_frame_buffering=2
 # Expected output: 0b 2b 4b ... 32b 34 36 38
 
-- {<<: *sps, pic_order_cnt_type: 1, delta_pic_order_always_zero_flag: 1, offset_for_non_ref_pic: -1, offset_for_top_to_bottom_field: 0, offsets_for_ref_frames: [2], vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 2}}
+- {<<: *sps, pic_order_cnt_type: 1, delta_pic_order_always_zero_flag: 1, offset_for_non_ref_pic: -1, offset_for_top_to_bottom_field: 0, offset_for_ref_frame: [2], vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 2}}
 - {<<: *pps}
 # POC 0 to 32, base view only
 - {<<: *idr, pic_order_cnt: {type: 1}}
@@ -1674,7 +1674,7 @@
 - {<<: *i, frame_num: {bits: 4, absolute: 16}, pic_order_cnt: {type: 1}}
 # AU POC 34, the SSPS is sent between both views
 - {<<: *i, frame_num: {bits: 4, absolute: 17}, pic_order_cnt: {type: 1}}
-- {<<: *ssps, pic_order_cnt_type: 1, delta_pic_order_always_zero_flag: 1, offset_for_non_ref_pic: -1, offset_for_top_to_bottom_field: 0, offsets_for_ref_frames: [2], vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 2}}
+- {<<: *ssps, pic_order_cnt_type: 1, delta_pic_order_always_zero_flag: 1, offset_for_non_ref_pic: -1, offset_for_top_to_bottom_field: 0, offset_for_ref_frame: [2], vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 2}}
 - {<<: *pps, pic_parameter_set_id: 1}
 - {<<: *i1, frame_num: {bits: 4, absolute: 17}, pic_order_cnt: {type: 1}}
 # AU POC 36
@@ -1825,7 +1825,7 @@
 - {<<: *idr}
 - {<<: *idr1}
 # the new format returns ENOBUFS then outputs 0
-- {<<: *sps, max_num_ref_frames: 16, pic_size_in_mbs: {width: 2, height: 1}, vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 16}}
+- {<<: *sps, max_num_ref_frames: 16, pic_width_in_mbs: 2, pic_height_in_map_units: 1, vui_parameters: {<<: *vui, max_num_reorder_frames: 0, max_dec_frame_buffering: 16}}
 # IDR POC 0, base view only
 - {<<: *idr, slice_qp_delta: 26, macroblocks_cavlc: [*i16dc, *i4x4]}
 # POC 2 to 20, base view only

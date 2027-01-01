@@ -114,7 +114,7 @@ typedef struct {
 	ptrdiff_t cpb_off; // CPB offset relative to end (CPB = end + cpb_off), positive when overreading
 	union { size_t lsb_cache; size_t range; };
 	union { size_t msb_cache; size_t offset; };
-	int oob; // set when get_ue/get_se read an out-of-bounds value (returned as 0)
+	int oob; // set by forbidden_zero_bit, and when get_ue/get_se read an out-of-bounds value
 	void *nal_ref; // argument of decode_nal to pass to nal_cb
 } Edge264GetBits;
 
@@ -186,6 +186,7 @@ static Edge264Macroblock unavail_mb = {
 	.f.mb_type_I_NxN = 1,
 	.f.mb_type_B_Direct = 1,
 	.refIdx = {-1, -1, -1, -1, -1, -1, -1, -1},
+	.refPic = {-1, -1, -1, -1, -1, -1, -1, -1},
 	.bits[0] = 0xac, // cbp
 	.Intra4x4PredMode = {-2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2},
 };

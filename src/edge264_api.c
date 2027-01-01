@@ -131,8 +131,11 @@ static int ignore_NAL(Edge264Decoder *dec) {
 }
 
 static int unsup_NAL(Edge264Decoder *dec) {
+	int ret = EDGE264_NOTSUP;
 	dec->nal_text = nal_unit_type_names[dec->nal_unit_type];
-	return print_header(dec, EDGE264_NOTSUP);
+	if (dec->gb.oob)
+		ret = EDGE264_BADSTREAM, dec->nal_text = "out-of-bounds value";
+	return print_header(dec, ret);
 }
 
 
@@ -490,7 +493,7 @@ int edge264_decode_nal(Edge264Decoder *dec, const uint8_t *buf, size_t size, voi
 	dec->nal_unit_type = buf[0] & 0x1f;
 	dec->gb.cpb_off = 2 - (ptrdiff_t)size;
 	dec->gb.end = buf + size;
-	dec->gb.oob = 0;
+	dec->gb.oob = buf[0] >> 7; // forbidden_zero_bit
 	dec->gb.nal_ref = nal_ref;
 	dec->gb.msb_cache = (size_t)((size > 1 ? buf[1] : 0) << 1 | 1) << (SIZE_BIT - 9);
 	refill(&dec->gb, 0);

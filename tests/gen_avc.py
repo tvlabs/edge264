@@ -376,7 +376,7 @@ def gen_pic_parameter_set(bits, f, pps):
 	bits = gen_ue(bits, vars(pps).get("seq_parameter_set_id", 0))
 	bits = bits << 1 | pps.entropy_coding_mode_flag
 	bits = bits << 1 | pps.bottom_field_pic_order_in_frame_present_flag
-	bits = bits << 1 | 1 # num_slice_groups
+	bits = gen_ue(bits, pps.num_slice_groups - 1) # the slice group map is not generated
 	bits = gen_ue(bits, pps.num_ref_idx_default_active["l0"] - 1)
 	bits = gen_ue(bits, pps.num_ref_idx_default_active["l1"] - 1)
 	bits = bits << 1 | pps.weighted_pred_flag
@@ -407,7 +407,7 @@ def gen_access_unit_delimiter(bits, f, aud):
 
 
 def gen_prefix_nal_unit(bits, f, nal):
-	bits = bits << 1 # svc_extension_flag
+	bits = bits << 1 | vars(nal).get("svc_extension_flag", 0)
 	bits = bits << 1 | nal.non_idr_flag
 	bits = bits << 6 | nal.priority_id
 	bits = bits << 10 | nal.view_id
@@ -446,9 +446,9 @@ def gen_subset_seq_parameter_set(bits, f, ssps):
 	bits = gen_seq_parameter_set(bits, f, ssps)
 	if ssps.profile_idc in (118, 128, 134):
 		bits = bits << 1 | 1 # bit_equal_to_one
-		bits = gen_ue(bits, 1) # num_views_minus1
-		bits = gen_ue(bits, ssps.view_id[0])
-		bits = gen_ue(bits, ssps.view_id[1])
+		bits = gen_ue(bits, len(ssps.view_id) - 1)
+		for view_id in ssps.view_id:
+			bits = gen_ue(bits, view_id)
 		for refs in (ssps.anchor_ref["l0"], ssps.anchor_ref["l1"], ssps.non_anchor_ref["l0"], ssps.non_anchor_ref["l1"]):
 			bits = gen_ue(bits, len(refs))
 			for view_id in refs:
@@ -500,6 +500,8 @@ def main():
 			bits = bits << 5 | nal.nal_unit_type
 			if nal.nal_unit_type in gen_bits:
 				bits = gen_bits[nal.nal_unit_type](bits, f, nal)
+			for bit in vars(nal).get("stray_bits", []): # wrongly inserted before rbsp_trailing_bits
+				bits = bits << 1 | bit
 			if 1 << nal.nal_unit_type & 0b1110011011001111111110:
 				bits = bits << 1 | 1
 			num = bits.bit_length() - 1

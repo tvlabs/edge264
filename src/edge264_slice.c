@@ -141,7 +141,7 @@
 		// store level values at proper positions in memory
 		int zerosLeft = 0;
 		if (TotalCoeff <= endIdx - startIdx)
-			zerosLeft = parse_total_zeros(ctx, endIdx, TotalCoeff);
+			zerosLeft = mins(parse_total_zeros(ctx, endIdx, TotalCoeff), endIdx + 1 - startIdx - TotalCoeff); // AC blocks use the codes for 16 coefficients
 		uint8_t *scan = ctx->scan + startIdx + zerosLeft + TotalCoeff - 1;
 		ctx->c[*scan] = level[0];
 		for (int i = 1, v, run_before; i < TotalCoeff; i++) {
@@ -244,7 +244,7 @@
 		if (coeff_token) {
 			mb->nC[i4x4] = coeff_token >> 2;
 			log_mb(ctx, "%s- {nC: %u, c: [", ctx->log_indent, nC);
-			return parse_residual_coeffs_cavlc(ctx, startIdx, 15, coeff_token & 3, coeff_token >> 2);
+			return parse_residual_coeffs_cavlc(ctx, startIdx, 15, coeff_token & 3, mins(coeff_token >> 2, 16 - startIdx));
 		} else {
 			log_mb(ctx, "%s- {nC: %u}\n", ctx->log_indent, nC);
 			return 0;

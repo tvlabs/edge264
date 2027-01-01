@@ -808,6 +808,10 @@ static void end_sequence(Edge264Decoder *dec) {
  * consecutive IDRs apart.
  */
 int ADD_VARIANT(edge264_parse_access_unit_delimiter)(Edge264Decoder *dec) {
+	if (dec->gb.oob) {
+		dec->nal_text = "out-of-bounds value";
+		return print_header(dec, EDGE264_BADSTREAM);
+	}
 	end_access_unit(dec);
 	#if VARIANT == LOGS
 		static const char * const primary_pic_type_names[8] =
@@ -822,8 +826,8 @@ int ADD_VARIANT(edge264_parse_access_unit_delimiter)(Edge264Decoder *dec) {
 
 
 int ADD_VARIANT(edge264_parse_end_of_sequence)(Edge264Decoder *dec) {
-	if (bytes_to_end(&dec->gb) != 0) {
-		dec->nal_text = "unexpected payload";
+	if ((dec->gb.oob && (dec->nal_text = "out-of-bounds value")) ||
+		(bytes_to_end(&dec->gb) != 0 && (dec->nal_text = "unexpected payload"))) {
 		return print_header(dec, EDGE264_BADSTREAM);
 	}
 	end_sequence(dec);
@@ -1118,11 +1122,11 @@ static void parse_dec_ref_pic_marking(Edge264Decoder *dec, Edge264SeqParameterSe
 {
 	static const char * const mmco_names[6] = {
 		"  - {mmco: 1, sref: %d} # dereference\n",
-		"  - {mmco: 2, lref: %2$u} # dereference\n",
+		"  - {mmco: 2, lref: %u} # dereference\n",
 		"  - {mmco: 3, sref: %d, lref: %u} # convert\n",
-		"  - {mmco: 4, lref: %2$d} # dereference on and above\n",
+		"  - {mmco: 4, lref: %d} # dereference on and above\n",
 		"  - {mmco: 5} # dereference all\n",
-		"  - {mmco: 6, lref: %2$u} # convert current\n"};
+		"  - {mmco: 6, lref: %u} # convert current\n"};
 	
 	// ignoring no_output_of_prior_pics_flag permits tricks to improve latency
 	int view_id = au->view_id;
@@ -1187,7 +1191,7 @@ static void parse_dec_ref_pic_marking(Edge264Decoder *dec, Edge264SeqParameterSe
 				au->is_mmco5_frame = 1; // will reset FrameNum and POC after decoding
 			}
 			log_dec(dec, mmco_names[memory_management_control_operation - 1],
-				FrameNum, long_term_frame_idx);
+				10 & 1 << memory_management_control_operation ? FrameNum : long_term_frame_idx, long_term_frame_idx);
 		}
 	}
 	
@@ -1662,7 +1666,9 @@ int ADD_VARIANT(edge264_parse_nal_unit_header_extension)(Edge264Decoder *dec) {
 	unsigned u = get_uv(&dec->gb, 24);
 	log_dec(dec, "  svc_extension_flag: %u%s\n", u >> 23, unsup_if(u >> 23));
 	int ret = 0;
-	if (u >> 23) {
+	if (dec->gb.oob) {
+		ret = EDGE264_BADSTREAM, dec->nal_text = "out-of-bounds value";
+	} else if (u >> 23) {
 		ret = EDGE264_NOTSUP, dec->nal_text = "SVC";
 	} else {
 		dec->IdrPicFlag = u >> 22 & 1 ^ 1;
@@ -1800,8 +1806,10 @@ int ADD_VARIANT(edge264_parse_pic_parameter_set)(Edge264Decoder *dec)
 		pps.bottom_field_pic_order_in_frame_present_flag,
 		num_slice_groups, unsup_if(num_slice_groups > 1));
 	if (num_slice_groups > 1) {
-		dec->nal_text = "slice groups (FMO)";
-		return print_header(dec, EDGE264_NOTSUP); // exit now since the rest of the PPS can't be correctly parsed
+		ret = EDGE264_NOTSUP, dec->nal_text = "slice groups (FMO)";
+		if (dec->gb.oob)
+			ret = EDGE264_BADSTREAM, dec->nal_text = "out-of-bounds value";
+		return print_header(dec, ret); // exit now since the rest of the PPS can't be correctly parsed
 	}
 	
 	// (num_ref_idx_active[0] != 0) is used as indicator that the PPS is initialised.
@@ -2440,8 +2448,12 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 	// additional stuff for subset_seq_parameter_set
 	if (dec->nal_unit_type == 15) {
 		if ((profile_idc != 118 && profile_idc != 128 && profile_idc != 134 && (dec->nal_text = "subset SPS of a non-MVC profile")) ||
-			(get_u1(&dec->gb), parse_seq_parameter_set_mvc_extension(dec, profile_idc)))
-			return print_header(dec, EDGE264_NOTSUP); // we shouldn't parse any further thus exit now
+			(get_u1(&dec->gb), parse_seq_parameter_set_mvc_extension(dec, profile_idc))) { // we shouldn't parse any further thus exit now
+			ret = EDGE264_NOTSUP;
+			if (dec->gb.oob)
+				ret = EDGE264_BADSTREAM, dec->nal_text = "out-of-bounds value";
+			return print_header(dec, ret);
+		}
 		if (get_u1(&dec->gb))
 			parse_mvc_vui_parameters_extension(dec, &sps);
 		get_u1(&dec->gb);

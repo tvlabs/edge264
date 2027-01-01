@@ -105,7 +105,6 @@ These tests are not yet added to the test suite, any of them is welcome.
 | All combinations of intra_chroma_pred_mode and Intra4x4/8x8/16x16PredMode with A/B-unavailability |  |  |
 | All values of mb_type+sub_mb_types for I/P/B with ref_idx/mvds different than values from B_Direct |  |  |
 | mvd=[-32768/0/32767,-32768/0/32767] in a single 16x16 macroblock |  |  |
-| TotalCoeff=16 for a Intra16x16 AC block |  |  |
 | A residual block with run_length=14 making zerosLeft negative |  |  |
 
 | CABAC tests | Expected | Test files |

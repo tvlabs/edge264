@@ -677,7 +677,7 @@ int main(int argc, char *argv[]) {
 	test("tests/two-view-storage", NULL, 0, 1, 0x22232d46);
 	test("tests/mvc-gop16-dpb-cabac", NULL, 0, 1, 0xd01a6d8e);
 	test("tests/mvc-gop16-dpb-cavlc", NULL, 0, 1, 0xa9ba2157);
-	test("tests/poc-overflow", NULL, 0, 0, 0x86180362);
+	test("tests/poc-overflow", NULL, 0, 0, 0x2c0c6a43);
 	test("tests/reflist-num-overflow", log_pass, 0, 1, 0xd7850336);
 	test("tests/interview-colocated", NULL, 0, 1, 0xc726df68);
 	test("tests/mvc-interview-reflist", NULL, 0, 1, 0xb5d0ee34);
@@ -706,7 +706,7 @@ int main(int argc, char *argv[]) {
 	test("tests/mvc-requeue-dependent", NULL, 0, 1, 0x2e3093df);
 	test("tests/sei-recovery-point", log_pass, 0, 1, 0xaad0d8d6);
 	test("tests/reflist-poc-distance", NULL, 0, 1, 0x06ba9a5c);
-	test("tests/cavlc-run-before-zeros", NULL, 0, 0, 0x8ecff54b);
+	test("tests/cavlc-run-before-zeros", NULL, 0, 0, 0x740f3170);
 	test("tests/recover-p-slice", NULL, 0, 1, 0x2494f7af);
 	test("tests/recover-p-skip-weights", NULL, 0, 1, 0xe773ff55);
 	test("tests/slice-first-mb-oob", NULL, 0, 1, 0xc83370b6);
@@ -721,6 +721,13 @@ int main(int argc, char *argv[]) {
 	test("tests/cavlc8x8-deblock", NULL, 0, 1, 0x9185968d);
 	test("tests/weighted-bipred-reserved", NULL, 0, 1, 0x70c13b6b);
 	test("tests/pps-ids", NULL, 0, 1, 0x5fd80eec);
+	test("tests/forbidden-bit", NULL, 0, 1, 0x124f44f5);
+	test("tests/oob-before-notsup", NULL, 0, 1, 0x7f394f90);
+	test("tests/subset-sps-stray-bits", NULL, 0, 1, 0x89a87325);
+	test("tests/cavlc-ac-overflow", NULL, 0, 0, 0xfaa09097);
+	test("tests/ref-flip", NULL, 0, 1, 0x7bcb42a6);
+	test("tests/direct-non-existing", NULL, 0, 1, 0x5a9b0d2a);
+	test("tests/mmco-logs", log_pass, 0, 1, 0xadbd65ee);
 	test("conformance/AVCv1/AUD_MW_E", NULL, 0, 1, 0x11b87e95);
 	test("conformance/AVCv1/BA1_FT_C", NULL, 0, 1, 0xe68ab24b);
 	test("conformance/AVCv1/BA1_Sony_D", NULL, 0, 1, 0x0b11be86);

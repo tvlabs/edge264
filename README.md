@@ -18,7 +18,7 @@ It grew up as a research effort on new software engineering practices, and is no
 * **3D ready:** decodes both views of MVC streams (Stereo High profile), as used by Blu-ray 3D.
 * **Easy to integrate:** one header with 11 functions, optional callbacks for memory, logs and format changes.
 * **Tested:** matches the reference decoder on supported conformance streams, and checks many corner cases.
-* **Constantly improving:** it experiments with new programming techniques to keep pushing performance and robustness (see [FOSDEM'24](https://fosdem.org/2024/schedule/event/fosdem-2024-2931-innovations-in-h-264-avc-software-decoding-architecture-and-optimization-of-a-block-based-video-decoder-to-reach-10-faster-speed-and-3x-code-reduction-over-the-state-of-the-art-/), [FOSDEM'25](https://fosdem.org/2025/schedule/event/fosdem-2025-5455-more-innovations-in-h-264-avc-software-decoding/) and [FOSDEM'26](https://fosdem.org/2026/schedule/event/ADXJMU-innovations-with-yaml-cabac-simd-in-h264-decoding/)).
+* **Constantly improving:** it experiments with new engineering techniques to keep pushing performance and robustness (see [FOSDEM'24](https://fosdem.org/2024/schedule/event/fosdem-2024-2931-innovations-in-h-264-avc-software-decoding-architecture-and-optimization-of-a-block-based-video-decoder-to-reach-10-faster-speed-and-3x-code-reduction-over-the-state-of-the-art-/), [FOSDEM'25](https://fosdem.org/2025/schedule/event/fosdem-2025-5455-more-innovations-in-h-264-avc-software-decoding/) and [FOSDEM'26](https://fosdem.org/2026/schedule/event/ADXJMU-innovations-with-yaml-cabac-simd-in-h264-decoding/)).
 
 Use a hardware decoder on your device if it already covers your needs.
 

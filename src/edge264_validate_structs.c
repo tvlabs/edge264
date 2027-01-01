@@ -280,7 +280,7 @@ static void ASNAME(Edge264Context_cavlc)(const Edge264Context *ctx, int decoding
 static void ASNAME(Edge264Context_cabac)(const Edge264Context *ctx, int decoding) {
 	ASNAME(Edge264Task_fields)(&ctx->t);
 	ASNAME(Edge264Context_fields)(ctx, decoding);
-	if (!decoding) { // cabac_terminate restored gb to its CAVLC configuration, or cabac_start failed before cabac_init
+	if (!decoding) { // cabac_terminate restored gb to its CAVLC configuration
 		ASNAME(Edge264GetBits_CPB)(&ctx->t.gb);
 		return;
 	}

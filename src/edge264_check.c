@@ -702,7 +702,7 @@ int main(int argc, char *argv[]) {
 	test("tests/incomplete-frame", NULL, 0, 0, 0x609aef06);
 	test("tests/cabac-orphan", NULL, 0, 0, 0x5bbe6378);
 	test("tests/mvc-smallres-dpb-stall", NULL, 0, 1, 0x31f3f3ad);
-	test("tests/mvc-truncated-dependent", NULL, 0, 0, 0x5e71db6e);
+	test("tests/mvc-truncated-dependent", NULL, 0, 0, 0xc6dffcd5);
 	test("tests/mvc-requeue-dependent", NULL, 0, 1, 0x2e3093df);
 	test("tests/sei-recovery-point", log_pass, 0, 1, 0xaad0d8d6);
 	test("tests/reflist-poc-distance", NULL, 0, 1, 0x06ba9a5c);
@@ -728,6 +728,12 @@ int main(int argc, char *argv[]) {
 	test("tests/ref-flip", NULL, 0, 1, 0x7bcb42a6);
 	test("tests/direct-non-existing", NULL, 0, 1, 0x5a9b0d2a);
 	test("tests/mmco-logs", log_pass, 0, 1, 0xadbd65ee);
+	test("tests/cabac-misalign", NULL, 0, 1, 0x262ecd7d);
+	test("tests/vui-zero-timing", NULL, 0, 1, 0x259a6967);
+	test("tests/sps-unescaped", NULL, 0, 1, 0x5625f537);
+	test("tests/cabac-wrong-end", NULL, 0, 0, 0x4637dbec);
+	test("tests/direct-negative-scale", NULL, 0, 1, 0xbddac9ef);
+	test("tests/sixtap-overflow", NULL, 0, 1, 0x9fc75d12);
 	test("conformance/AVCv1/AUD_MW_E", NULL, 0, 1, 0x11b87e95);
 	test("conformance/AVCv1/BA1_FT_C", NULL, 0, 1, 0xe68ab24b);
 	test("conformance/AVCv1/BA1_Sony_D", NULL, 0, 1, 0x0b11be86);

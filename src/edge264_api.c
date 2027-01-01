@@ -489,7 +489,7 @@ int edge264_decode_nal(Edge264Decoder *dec, const uint8_t *buf, size_t size, voi
 	// parse the NAL byte header and prefill the cache with the next byte, since refill reads 2 bytes before CPB
 	dec->nal_buf = buf;
 	dec->frame_ref = frame_ref;
-	dec->nal_ref_idc = buf[0] >> 5;
+	dec->nal_ref_idc = buf[0] >> 5 & 0x3;
 	dec->nal_unit_type = buf[0] & 0x1f;
 	dec->gb.cpb_off = 2 - (ptrdiff_t)size;
 	dec->gb.end = buf + size;

@@ -519,11 +519,12 @@ void *ADD_VARIANT(edge264_worker_loop)(void *arg) {
 			c.t.disable_deblocking_filter_idc == 2) ? c.t.first_mb_in_slice : INT_MIN;
 		
 		// call the function containing the macroblock decoding loop
-		size_t ret = EDGE264_BADSTREAM;
+		size_t ret;
 		if (!c.t.pps.entropy_coding_mode_flag) {
 			c.mb_skip_run = -1;
 			ret = parse_slice_data_cavlc(&c);
-		} else if (cabac_start(&c) == 0) { // cabac_alignment_one_bit gives a good probability to catch random errors
+		} else {
+			cabac_start(&c);
 			cabac_init(&c);
 			c.mb_qp_delta_nz = 0;
 			c.nC_inc_v[0] = c.nC_inc_v[1] = c.nC_inc_v[2] = (i8x16){};
@@ -2034,7 +2035,6 @@ static void parse_vui_parameters(Edge264Decoder *dec, Edge264SeqParameterSet *sp
 	if (get_u1(&dec->gb)) {
 		sps->num_units_in_tick = get_uv(&dec->gb, 32);
 		sps->time_scale = get_uv(&dec->gb, 32);
-		dec->gb.oob |= sps->num_units_in_tick == 0 || sps->time_scale == 0;
 		int fixed_frame_rate_flag = get_u1(&dec->gb);
 		log_dec(dec, "    num_units_in_tick: %u\n"
 			"    time_scale: %u\n"
@@ -2196,10 +2196,10 @@ static int parse_seq_parameter_set_mvc_extension(Edge264Decoder *dec, int profil
 
 
 /**
- * Parses the SPS into a edge264_parameter_set structure, then saves it if a
- * rbsp_trailing_bits pattern follows.
+ * Parses and logs a SPS or SSPS into a structure, checking its values and that
+ * a rbsp_trailing_bits pattern follows.
  */
-int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
+static int parse_seq_parameter_set_data(Edge264Decoder *dec, Edge264SeqParameterSet *sps)
 {
 	static const char * const profile_idc_names[256] = {
 		[0 ... 255] = "Unknown",
@@ -2252,8 +2252,7 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 		139264 // hard limit needed beyond
 	};
 	
-	// temp storage, committed if entire NAL is correct
-	Edge264SeqParameterSet sps = {
+	*sps = (Edge264SeqParameterSet){
 		.fmt.chroma_format_idc = 1,
 		.fmt.bit_depth = 8,
 		.ChromaArrayType = 1,
@@ -2283,166 +2282,166 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 		seq_parameter_set_id);
 	
 	if (profile_idc != 66 && profile_idc != 77 && profile_idc != 88) {
-		sps.ChromaArrayType = sps.fmt.chroma_format_idc = get_ue16(&dec->gb, 3);
+		sps->ChromaArrayType = sps->fmt.chroma_format_idc = get_ue16(&dec->gb, 3);
 		log_dec(dec, "  chroma_format_idc: %u # %s%s\n",
-			sps.fmt.chroma_format_idc, chroma_format_idc_names[sps.fmt.chroma_format_idc], unsup_if(sps.fmt.chroma_format_idc != 1));
-		if (sps.fmt.chroma_format_idc != 1) {
+			sps->fmt.chroma_format_idc, chroma_format_idc_names[sps->fmt.chroma_format_idc], unsup_if(sps->fmt.chroma_format_idc != 1));
+		if (sps->fmt.chroma_format_idc != 1) {
 			ret = EDGE264_NOTSUP, dec->nal_text = "chroma format other than 4:2:0";
-			if (sps.fmt.chroma_format_idc == 3) {
+			if (sps->fmt.chroma_format_idc == 3) {
 				int separate_colour_plane_flag = get_u1(&dec->gb);
-				sps.ChromaArrayType = separate_colour_plane_flag ? 0 : 3;
+				sps->ChromaArrayType = separate_colour_plane_flag ? 0 : 3;
 				log_dec(dec, "  separate_colour_plane_flag: %u\n",
 					separate_colour_plane_flag);
 			}
 		}
-		sps.fmt.bit_depth = 8 + get_ue16(&dec->gb, 6);
-		if (sps.fmt.bit_depth > 8)
+		sps->fmt.bit_depth = 8 + get_ue16(&dec->gb, 6);
+		if (sps->fmt.bit_depth > 8)
 			ret = EDGE264_NOTSUP, dec->nal_text = "bit depth above 8";
 		BitDepth_C = 8 + get_ue16(&dec->gb, 6);
-		if (BitDepth_C != sps.fmt.bit_depth)
+		if (BitDepth_C != sps->fmt.bit_depth)
 			ret = EDGE264_NOTSUP, dec->nal_text = "different luma and chroma bit depths";
-		sps.qpprime_y_zero_transform_bypass_flag = get_u1(&dec->gb);
-		if (sps.qpprime_y_zero_transform_bypass_flag)
+		sps->qpprime_y_zero_transform_bypass_flag = get_u1(&dec->gb);
+		if (sps->qpprime_y_zero_transform_bypass_flag)
 			ret = EDGE264_NOTSUP, dec->nal_text = "lossless transform bypass";
 		log_dec(dec, "  bit_depth: {luma: %u, chroma: %u}%s\n"
 			"  qpprime_y_zero_transform_bypass_flag: %u%s\n",
-			sps.fmt.bit_depth, BitDepth_C, unsup_if(sps.fmt.bit_depth + BitDepth_C != 16),
-			sps.qpprime_y_zero_transform_bypass_flag, unsup_if(sps.qpprime_y_zero_transform_bypass_flag));
-		sps.seq_scaling_matrix_present_flag = get_u1(&dec->gb);
-		if (sps.seq_scaling_matrix_present_flag) {
-			sps.weightScale4x4_v[0] = Default_4x4_Intra;
-			sps.weightScale4x4_v[3] = Default_4x4_Inter;
+			sps->fmt.bit_depth, BitDepth_C, unsup_if(sps->fmt.bit_depth + BitDepth_C != 16),
+			sps->qpprime_y_zero_transform_bypass_flag, unsup_if(sps->qpprime_y_zero_transform_bypass_flag));
+		sps->seq_scaling_matrix_present_flag = get_u1(&dec->gb);
+		if (sps->seq_scaling_matrix_present_flag) {
+			sps->weightScale4x4_v[0] = Default_4x4_Intra;
+			sps->weightScale4x4_v[3] = Default_4x4_Inter;
 			for (int i = 0; i < 4; i++) {
-				sps.weightScale8x8_v[i] = Default_8x8_Intra[i]; // scaling list 6
-				sps.weightScale8x8_v[4 + i] = Default_8x8_Inter[i]; // scaling list 7
+				sps->weightScale8x8_v[i] = Default_8x8_Intra[i]; // scaling list 6
+				sps->weightScale8x8_v[4 + i] = Default_8x8_Inter[i]; // scaling list 7
 			}
 			log_dec(dec, "  seq_scaling_matrix:\n");
-			parse_scaling_lists(dec, sps.weightScale4x4_v, sps.weightScale8x8_v, 1, sps.fmt.chroma_format_idc);
+			parse_scaling_lists(dec, sps->weightScale4x4_v, sps->weightScale8x8_v, 1, sps->fmt.chroma_format_idc);
 		}
 	} else {
 		log_dec(dec, "  chroma_format_idc: 1 # 4:2:0 # inferred\n"
 			"  bit_depth: {luma: 8, chroma: 8} # inferred\n");
 	}
 	
-	sps.log2_max_frame_num = get_ue16(&dec->gb, 12) + 4;
-	sps.pic_order_cnt_type = get_ue16(&dec->gb, 2);
+	sps->log2_max_frame_num = get_ue16(&dec->gb, 12) + 4;
+	sps->pic_order_cnt_type = get_ue16(&dec->gb, 2);
 	log_dec(dec, "  log2_max_frame_num: %u\n"
 		"  pic_order_cnt_type: %u\n",
-		sps.log2_max_frame_num,
-		sps.pic_order_cnt_type);
+		sps->log2_max_frame_num,
+		sps->pic_order_cnt_type);
 	
-	if (sps.pic_order_cnt_type == 0) {
-		sps.log2_max_pic_order_cnt_lsb = get_ue16(&dec->gb, 12) + 4;
+	if (sps->pic_order_cnt_type == 0) {
+		sps->log2_max_pic_order_cnt_lsb = get_ue16(&dec->gb, 12) + 4;
 		log_dec(dec, "  log2_max_pic_order_cnt_lsb: %u\n",
-			sps.log2_max_pic_order_cnt_lsb);
+			sps->log2_max_pic_order_cnt_lsb);
 	
 	// clearly one of the spec's useless bits (and a waste of time to implement)
-	} else if (sps.pic_order_cnt_type == 1) {
-		sps.delta_pic_order_always_zero_flag = get_u1(&dec->gb);
-		sps.offset_for_non_ref_pic = get_se32(&dec->gb, -32768, 32767); // tighter than spec thanks to condition on DiffPicOrderCnt
-		sps.offset_for_top_to_bottom_field = get_se32(&dec->gb, -32768, 32767);
-		sps.num_ref_frames_in_pic_order_cnt_cycle = get_ue16(&dec->gb, 255);
+	} else if (sps->pic_order_cnt_type == 1) {
+		sps->delta_pic_order_always_zero_flag = get_u1(&dec->gb);
+		sps->offset_for_non_ref_pic = get_se32(&dec->gb, -32768, 32767); // tighter than spec thanks to condition on DiffPicOrderCnt
+		sps->offset_for_top_to_bottom_field = get_se32(&dec->gb, -32768, 32767);
+		sps->num_ref_frames_in_pic_order_cnt_cycle = get_ue16(&dec->gb, 255);
 		log_dec(dec, "  delta_pic_order_always_zero_flag: %u\n"
 			"  offset_for_non_ref_pic: %d\n"
 			"  offset_for_top_to_bottom_field: %d\n"
 			"  offset_for_ref_frame: [",
-			sps.delta_pic_order_always_zero_flag,
-			sps.offset_for_non_ref_pic,
-			sps.offset_for_top_to_bottom_field);
-		for (int i = 0, delta = 0; i < sps.num_ref_frames_in_pic_order_cnt_cycle; i++) {
+			sps->delta_pic_order_always_zero_flag,
+			sps->offset_for_non_ref_pic,
+			sps->offset_for_top_to_bottom_field);
+		for (int i = 0, delta = 0; i < sps->num_ref_frames_in_pic_order_cnt_cycle; i++) {
 			int offset_for_ref_frame = get_se32(&dec->gb, -65535, 65535);
-			log_dec(dec, (i < sps.num_ref_frames_in_pic_order_cnt_cycle - 1) ? "%d," : "%d", offset_for_ref_frame);
-			sps.PicOrderCntDeltas[i] = delta += offset_for_ref_frame;
+			log_dec(dec, (i < sps->num_ref_frames_in_pic_order_cnt_cycle - 1) ? "%d," : "%d", offset_for_ref_frame);
+			sps->PicOrderCntDeltas[i] = delta += offset_for_ref_frame;
 		}
 		log_dec(dec, "]\n");
 	}
 	
 	// sizes beyond level 6.2 and widths above 1023 are not supported
-	sps.max_num_ref_frames = get_ue16(&dec->gb, 16);
-	sps.gaps_in_frame_num_value_allowed_flag = get_u1(&dec->gb);
-	sps.pic_width_in_mbs = get_ue16(&dec->gb, 1054) + 1;
+	sps->max_num_ref_frames = get_ue16(&dec->gb, 16);
+	sps->gaps_in_frame_num_value_allowed_flag = get_u1(&dec->gb);
+	sps->pic_width_in_mbs = get_ue16(&dec->gb, 1054) + 1;
 	int pic_height_in_map_units = get_ue16(&dec->gb, 1054) + 1;
-	sps.frame_mbs_only_flag = get_u1(&dec->gb);
-	if (!sps.frame_mbs_only_flag)
+	sps->frame_mbs_only_flag = get_u1(&dec->gb);
+	if (!sps->frame_mbs_only_flag)
 		ret = EDGE264_NOTSUP, dec->nal_text = "interlaced coding";
-	if (sps.pic_width_in_mbs > 1023)
+	if (sps->pic_width_in_mbs > 1023)
 		ret = EDGE264_NOTSUP, dec->nal_text = "width above 16368";
-	int max_height_in_map_units = (139264 / sps.pic_width_in_mbs) << sps.frame_mbs_only_flag >> 1;
-	sps.pic_height_in_mbs = mins(pic_height_in_map_units, max_height_in_map_units) << 1 >> sps.frame_mbs_only_flag;
-	int PicSizeInMbs = sps.pic_width_in_mbs * sps.pic_height_in_mbs;
-	sps.fmt.width = sps.pic_width_in_mbs << 4;
-	sps.fmt.height = sps.pic_height_in_mbs << 4;
-	sps.fmt.stride_luma = sps.fmt.width << (sps.fmt.bit_depth > 8);
-	if ((sps.fmt.stride_luma & 2047) == 0) // add an offset to stride if it is a multiple of 2048
-		sps.fmt.stride_luma += 16 << (sps.fmt.bit_depth > 8);
-	if (sps.fmt.chroma_format_idc > 0) {
-		sps.fmt.stride_chroma = sps.fmt.width << (sps.fmt.chroma_format_idc == 3) << (sps.fmt.bit_depth > 8);
-		if ((sps.fmt.stride_chroma & 4095) == 0) // add an offset to stride if it is a multiple of 4096
-			sps.fmt.stride_chroma += 8 << (sps.fmt.chroma_format_idc == 3) << (sps.fmt.bit_depth > 8);
+	int max_height_in_map_units = (139264 / sps->pic_width_in_mbs) << sps->frame_mbs_only_flag >> 1;
+	sps->pic_height_in_mbs = mins(pic_height_in_map_units, max_height_in_map_units) << 1 >> sps->frame_mbs_only_flag;
+	int PicSizeInMbs = sps->pic_width_in_mbs * sps->pic_height_in_mbs;
+	sps->fmt.width = sps->pic_width_in_mbs << 4;
+	sps->fmt.height = sps->pic_height_in_mbs << 4;
+	sps->fmt.stride_luma = sps->fmt.width << (sps->fmt.bit_depth > 8);
+	if ((sps->fmt.stride_luma & 2047) == 0) // add an offset to stride if it is a multiple of 2048
+		sps->fmt.stride_luma += 16 << (sps->fmt.bit_depth > 8);
+	if (sps->fmt.chroma_format_idc > 0) {
+		sps->fmt.stride_chroma = sps->fmt.width << (sps->fmt.chroma_format_idc == 3) << (sps->fmt.bit_depth > 8);
+		if ((sps->fmt.stride_chroma & 4095) == 0) // add an offset to stride if it is a multiple of 4096
+			sps->fmt.stride_chroma += 8 << (sps->fmt.chroma_format_idc == 3) << (sps->fmt.bit_depth > 8);
 	}
 	
-	if (sps.pic_order_cnt_type == 2 || // output order is the decoding order (8.2.1.3)
+	if (sps->pic_order_cnt_type == 2 || // output order is the decoding order (8.2.1.3)
 		(movemask(set8(profile_idc) == ((u8x16){44, 86, 100, 110, 122, 244})) &&
 		(constraint_set_flags & 1 << 4))) {
-		sps.max_num_reorder_frames = 0;
-		sps.max_dec_frame_buffering = maxs(sps.max_num_ref_frames, 1);
+		sps->max_num_reorder_frames = 0;
+		sps->max_dec_frame_buffering = maxs(sps->max_num_ref_frames, 1);
 	} else {
 		int level = (level_idc == 11 && (constraint_set_flags & 1 << 4) &&
 			(profile_idc == 66 || profile_idc == 77 || profile_idc == 88)) ? 9 : mins(level_idc, 63);
 		int MaxDpbFrames = mins((unsigned)MaxDpbMbs[level] / PicSizeInMbs, 16);
 		// use fallback value if signalled level is wrong
-		if (PicSizeInMbs > MaxFS[level] || sps.max_num_ref_frames > MaxDpbFrames)
+		if (PicSizeInMbs > MaxFS[level] || sps->max_num_ref_frames > MaxDpbFrames)
 			MaxDpbFrames = 16;
-		sps.max_num_reorder_frames = MaxDpbFrames;
-		sps.max_dec_frame_buffering = MaxDpbFrames;
+		sps->max_num_reorder_frames = MaxDpbFrames;
+		sps->max_dec_frame_buffering = MaxDpbFrames;
 	}
 	log_dec(dec, "  max_num_ref_frames: %u\n"
 		"  gaps_in_frame_num_value_allowed_flag: %u\n"
 		"  pic_width_in_mbs: %u\n"
 		"  pic_height_in_map_units: %u\n"
 		"  frame_mbs_only_flag: %u%s\n",
-		sps.max_num_ref_frames,
-		sps.gaps_in_frame_num_value_allowed_flag,
-		sps.pic_width_in_mbs,
+		sps->max_num_ref_frames,
+		sps->gaps_in_frame_num_value_allowed_flag,
+		sps->pic_width_in_mbs,
 		pic_height_in_map_units,
-		sps.frame_mbs_only_flag, unsup_if(!sps.frame_mbs_only_flag));
-	if (sps.frame_mbs_only_flag == 0) {
-		sps.mb_adaptive_frame_field_flag = get_u1(&dec->gb);
+		sps->frame_mbs_only_flag, unsup_if(!sps->frame_mbs_only_flag));
+	if (sps->frame_mbs_only_flag == 0) {
+		sps->mb_adaptive_frame_field_flag = get_u1(&dec->gb);
 		log_dec(dec, "  mb_adaptive_frame_field_flag: %u\n",
-			sps.mb_adaptive_frame_field_flag);
+			sps->mb_adaptive_frame_field_flag);
 	}
-	sps.direct_8x8_inference_flag = get_u1(&dec->gb);
+	sps->direct_8x8_inference_flag = get_u1(&dec->gb);
 	log_dec(dec, "  direct_8x8_inference_flag: %u\n",
-		sps.direct_8x8_inference_flag);
+		sps->direct_8x8_inference_flag);
 	
 	// frame_cropping_flag
 	if (get_u1(&dec->gb)) {
-		unsigned shiftX = ((sps.ChromaArrayType == 1) | (sps.ChromaArrayType == 2));
-		unsigned shiftY = (sps.ChromaArrayType == 1) + 1 - sps.frame_mbs_only_flag;
-		int limX = (sps.fmt.width >> shiftX) - 1;
-		int limY = (sps.fmt.height >> shiftY) - 1;
+		unsigned shiftX = ((sps->ChromaArrayType == 1) | (sps->ChromaArrayType == 2));
+		unsigned shiftY = (sps->ChromaArrayType == 1) + 1 - sps->frame_mbs_only_flag;
+		int limX = (sps->fmt.width >> shiftX) - 1;
+		int limY = (sps->fmt.height >> shiftY) - 1;
 		int left = get_ue16(&dec->gb, limX);
 		int right = get_ue16(&dec->gb, limX - left);
 		int top = get_ue16(&dec->gb, limY);
 		int bottom = get_ue16(&dec->gb, limY - top);
-		sps.fmt.width -= (left + right) << shiftX;
-		sps.fmt.height -= (top + bottom) << shiftY;
-		sps.fmt.crop_offsets[0] = top << shiftY;
-		sps.fmt.crop_offsets[1] = right << shiftX;
-		sps.fmt.crop_offsets[2] = bottom << shiftY;
-		sps.fmt.crop_offsets[3] = left << shiftX;
+		sps->fmt.width -= (left + right) << shiftX;
+		sps->fmt.height -= (top + bottom) << shiftY;
+		sps->fmt.crop_offsets[0] = top << shiftY;
+		sps->fmt.crop_offsets[1] = right << shiftX;
+		sps->fmt.crop_offsets[2] = bottom << shiftY;
+		sps->fmt.crop_offsets[3] = left << shiftX;
 		log_dec(dec, "  frame_crop_offsets: {left: %u, right: %u, top: %u, bottom: %u}\n",
 			left << shiftX, right << shiftX, top << shiftY, bottom << shiftY);
 	}
 	
 	if (get_u1(&dec->gb)) {
 		log_dec(dec, "  vui_parameters:\n");
-		parse_vui_parameters(dec, &sps, BitDepth_C);
+		parse_vui_parameters(dec, sps, BitDepth_C);
 	} else {
 		log_dec(dec, "  max_num_reorder_frames: %u # inferred\n"
 			"  max_dec_frame_buffering: %u # inferred\n",
-			sps.max_num_reorder_frames,
-			sps.max_dec_frame_buffering);
+			sps->max_num_reorder_frames,
+			sps->max_dec_frame_buffering);
 	}
 	
 	// additional stuff for subset_seq_parameter_set
@@ -2452,17 +2451,17 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 			ret = EDGE264_NOTSUP;
 			if (dec->gb.oob)
 				ret = EDGE264_BADSTREAM, dec->nal_text = "out-of-bounds value";
-			return print_header(dec, ret);
+			return ret;
 		}
 		if (get_u1(&dec->gb))
-			parse_mvc_vui_parameters_extension(dec, &sps);
+			parse_mvc_vui_parameters_extension(dec, sps);
 		get_u1(&dec->gb);
 	}
 	
 	// compare the lowest level for this frame size and DPB with max_level (per view, as MVC doubles MaxDpbMbs)
 	if (ret == 0 && dec->set.max_level > 0) {
 		int level = 0;
-		while (PicSizeInMbs > MaxFS[level] || PicSizeInMbs * sps.max_dec_frame_buffering > MaxDpbMbs[level])
+		while (PicSizeInMbs > MaxFS[level] || PicSizeInMbs * sps->max_dec_frame_buffering > MaxDpbMbs[level])
 			level++;
 		if (level > dec->set.max_level)
 			ret = EDGE264_NOTSUP, dec->nal_text = "frame size or DPB above max_level";
@@ -2472,14 +2471,59 @@ int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
 	int min_reorder_depth = dec->set.min_reorder_depth;
 	if (dec->set.max_level > 0)
 		min_reorder_depth = mins(min_reorder_depth, MaxDpbMbs[mins(dec->set.max_level, 63)] / PicSizeInMbs);
-	sps.max_num_reorder_frames = maxs(sps.max_num_reorder_frames, min_reorder_depth);
-	sps.max_dec_frame_buffering = maxs(sps.max_dec_frame_buffering, min_reorder_depth);
+	sps->max_num_reorder_frames = maxs(sps->max_num_reorder_frames, min_reorder_depth);
+	sps->max_dec_frame_buffering = maxs(sps->max_dec_frame_buffering, min_reorder_depth);
 	
 	// check if the SPS can be committed
-	// FIXME accumulation of AI fixes, needs reviewing
 	if ((dec->gb.oob && (dec->nal_text = "out-of-bounds value")) ||
 		((unsigned)(bytes_to_end(&dec->gb) + 2) > 2 && (dec->nal_text = "wrong NAL size")))
 		ret = EDGE264_BADSTREAM;
+	return ret;
+}
+
+
+
+/**
+ * Parses the SPS into a temporary structure, then saves it if it is correct.
+ */
+int ADD_VARIANT(edge264_parse_seq_parameter_set)(Edge264Decoder *dec)
+{
+	Edge264SeqParameterSet sps;
+	Edge264GetBits gb;
+	memcpy(&gb, &dec->gb, sizeof(gb)); // GCC-14 may crash on struct assignment
+	int log_pos = dec->log_pos;
+	int ret = parse_seq_parameter_set_data(dec, &sps);
+	
+	// ffmpeg reports unescaped SPSs, so try reescaping on missing rbsp_trailing_bits
+	if (ret == EDGE264_BADSTREAM || dec->gb.msb_cache != (size_t)1 << (SIZE_BIT - 1)) {
+		uint8_t escaped[512] __attribute__((aligned(16))); // the spec sets no maximum, but actual SPSs are below 256 bytes
+		int size = 0;
+		for (const uint8_t *p = dec->nal_buf; p < dec->gb.end && size < sizeof(escaped) - 1; p++) {
+			if (p[0] == 3 && p[-1] == 0 && p[-2] == 0)
+				escaped[size++] = 3;
+			escaped[size++] = *p;
+		}
+		if (size > dec->gb.end - dec->nal_buf) {
+			dec->gb.cpb_off = 2 - size;
+			dec->gb.end = escaped + size;
+			dec->gb.oob = escaped[0] >> 7;
+			dec->gb.msb_cache = (size_t)(escaped[1] << 1 | 1) << (SIZE_BIT - 9);
+			refill(&dec->gb, 0);
+			dec->nal_text = NULL;
+			dec->log_pos = log_pos;
+			ret = parse_seq_parameter_set_data(dec, &sps);
+			
+			// if this does not help, go back to the original NAL
+			if (ret == EDGE264_BADSTREAM || dec->gb.msb_cache != (size_t)1 << (SIZE_BIT - 1)) {
+				memcpy(&dec->gb, &gb, sizeof(gb));
+				dec->nal_text = NULL;
+				dec->log_pos = log_pos;
+				ret = parse_seq_parameter_set_data(dec, &sps);
+			}
+		}
+	}
+	
+	// FIXME accumulation of AI fixes, needs reviewing
 	if (ret == 0) {
 		int view = dec->nal_unit_type != 7;
 		int new_format = memcmp(&dec->sps[view].fmt, &sps.fmt, sizeof(sps.fmt)) != 0;

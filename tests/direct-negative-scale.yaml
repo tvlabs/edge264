@@ -1,0 +1,85 @@
+--- # temporal direct prediction with a negative DistScaleFactor (8.4.1.2.3)
+# The B frame (POC 1) precedes both references (POC 2 and 8), so that DistScaleFactor = -43. The colocated vector (3,3)
+# gives mvL0 = (-43 * 3 + 128) >> 8 = -1 and mvL1 = -4, while any higher rounding bias gives 0 and -3.
+
+
+
+# templates (not encoded by gen_avc.py)
+- !template &sps
+  nal_ref_idc: 3
+  nal_unit_type: 7 # Sequence parameter set
+  profile_idc: 77 # Main
+  constraint_set_flags: [0,0,0,0,0,0]
+  level_idc: 10
+  log2_max_frame_num: 4
+  pic_order_cnt_type: 0
+  log2_max_pic_order_cnt_lsb: 8
+  max_num_ref_frames: 2
+  gaps_in_frame_num_value_allowed_flag: 0
+  pic_width_in_mbs: 1
+  pic_height_in_map_units: 1
+  frame_mbs_only_flag: 1
+  direct_8x8_inference_flag: 1
+
+- !template &pps
+  nal_ref_idc: 3
+  nal_unit_type: 8 # Picture parameter set
+  pic_parameter_set_id: 0
+  entropy_coding_mode_flag: 0 # CAVLC
+  bottom_field_pic_order_in_frame_present_flag: 0
+  num_slice_groups: 1
+  num_ref_idx_default_active: {l0: 1, l1: 1}
+  weighted_pred_flag: 0 # average
+  weighted_bipred_idc: 0 # average
+  pic_init_qp: 26
+  chroma_qp_index_offset: 0
+  deblocking_filter_control_present_flag: 1
+  constrained_intra_pred_flag: 0
+  redundant_pic_cnt_present_flag: 0
+
+- !template &idr
+  nal_ref_idc: 1
+  nal_unit_type: 5 # Coded slice of an IDR picture
+  first_mb_in_slice: 0
+  slice_type: 2 # I
+  pic_parameter_set_id: 0
+  frame_num: {bits: 4, absolute: 0}
+  idr_pic_id: 0
+  pic_order_cnt: {type: 0, bits: 8, absolute: 0}
+  no_output_of_prior_pics_flag: 0
+  long_term_reference_flag: 0
+  slice_qp_delta: 0
+  disable_deblocking_filter_idc: 1
+  macroblocks_cavlc: &pcm
+  - mb_type: 25 # I_PCM
+    pcm_samples:
+      bits_Y: 8
+      bits_C: 8
+      Y: [68,32,130,60,253,230,241,194,107,48,249,14,199,221,1,228,136,117,52,162,15,11,13,4,195,110,216,14,113,224,253,119,176,118,112,235,148,11,213,51,95,151,61,170,216,97,155,145,255,201,17,245,124,206,212,88,187,191,44,224,55,83,201,189,250,15,240,22,157,201,87,86,116,6,102,118,207,176,180,235,137,2,196,66,105,218,28,246,186,102,211,248,182,212,177,0,169,234,14,117,90,92,46,130,16,36,42,8,231,7,143,127,137,56,94,176,148,35,85,81,130,86,139,150,232,164,254,242,58,12,159,197,175,215,96,132,55,129,107,221,10,115,9,203,74,18,82,228,218,112,230,114,15,202,164,218,30,152,64,108,24,156,36,39,158,152,81,213,129,66,4,19,111,235,87,19,193,102,177,50,105,221,99,252,53,199,151,255,8,166,205,144,9,80,102,167,69,173,219,109,136,49,194,176,248,120,33,20,43,68,86,85,109,137,170,130,188,173,174,58,149,120,250,69,53,164,20,208,37,194,75,64,174,58,193,39,114,41,136,186,151,58,234,141,55,23,151,6,7,46,211,58,20,96,122,215]
+      Cb: &c128 [128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128,128]
+      Cr: *c128
+
+- !template &p
+  nal_ref_idc: 1
+  nal_unit_type: 1 # Coded slice of a non-IDR picture
+  first_mb_in_slice: 0
+  slice_type: 0 # P
+  pic_parameter_set_id: 0
+  num_ref_idx_active: {override_flag: 0, l0: 1}
+  slice_qp_delta: 0
+  disable_deblocking_filter_idc: 1
+
+- !template &b
+  <<: *p
+  nal_ref_idc: 0
+  slice_type: 1 # B
+  direct_spatial_mv_pred_flag: 0
+  num_ref_idx_active: {override_flag: 0, l0: 1, l1: 1}
+
+
+- {<<: *sps}
+- {<<: *pps}
+- {<<: *idr}
+- {<<: *p, frame_num: {bits: 4, absolute: 1}, pic_order_cnt: {type: 0, bits: 8, absolute: 2}, macroblocks_cavlc: [{mb_skip_run: 1}]}
+- {<<: *p, frame_num: {bits: 4, absolute: 2}, pic_order_cnt: {type: 0, bits: 8, absolute: 8}, macroblocks_cavlc: [{mb_skip_run: 0, mb_type: 0, ref_idx: {}, mvds: [[3,3]], coded_block_pattern: 0}]}
+- {<<: *b, frame_num: {bits: 4, absolute: 3}, pic_order_cnt: {type: 0, bits: 8, absolute: 1}, macroblocks_cavlc: [{mb_skip_run: 1}]}

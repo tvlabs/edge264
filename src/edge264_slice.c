@@ -1846,11 +1846,17 @@ static noinline int CAFUNC(parse_slice_data)
 		}
 	} while (CACOND(ctx->mb_skip_run > 0 || ctx->t.gb.msb_cache << 1 || bytes_to_end(&ctx->t.gb) < -1, !end_of_slice_flag));
 	
-	// cabac_terminate consumes rbsp_stop_one_bit, and cabac_zero_word implies we can't expect end
-	return CACOND(
-		ctx->t.gb.oob || ctx->mb_skip_run > 0 || ctx->t.gb.msb_cache != (size_t)1 << (SIZE_BIT - 1) || bytes_to_end(&ctx->t.gb) != -1,
-		ctx->t.gb.msb_cache || (ctx->t.gb.lsb_cache & (ctx->t.gb.lsb_cache - 1))) ?
-		EDGE264_BADSTREAM : 0;
+	#if CABAC
+		// some encoders omit the last bits of the flush (9.3.4.5), so the last slice may end up to 2 bytes away from the end of its NAL
+		ptrdiff_t overread = end_of_slice_flag ? bytes_to_end(&ctx->t.gb) :
+			ctx->t.gb.cpb_off - ((SIZE_BIT - 9 - clz(ctx->t.gb.range)) >> 3);
+		return overread <= 2 && ((ctx->mby >= ctx->t.pic_height_in_mbs && overread >= -2) ||
+			(ctx->t.gb.msb_cache | (ctx->t.gb.lsb_cache & (ctx->t.gb.lsb_cache - 1))) == 0) ? // only cabac_zero_words may follow
+			0 : EDGE264_BADSTREAM;
+	#else
+		return ctx->t.gb.oob || ctx->mb_skip_run > 0 || ctx->t.gb.msb_cache != (size_t)1 << (SIZE_BIT - 1) || bytes_to_end(&ctx->t.gb) != -1 ?
+			EDGE264_BADSTREAM : 0;
+	#endif
 }
 
 #undef CABAC

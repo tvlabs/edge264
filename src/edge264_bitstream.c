@@ -306,7 +306,8 @@ static inline int get_bypass(Edge264Context *ctx) {
 	return binVal;
 }
 
-static int cabac_start(Edge264Context *ctx) {
+// the values of cabac_alignment_one_bit are ignored, since some encoders write zeros
+static void cabac_start(Edge264Context *ctx) {
 	// reclaim bits from cache while realigning with cpb_off on a byte boundary
 	int extra_bits = SIZE_BIT - 1 - ctz(ctx->t.gb.lsb_cache);
 	while (extra_bits >= 8) {
@@ -317,11 +318,9 @@ static int cabac_start(Edge264Context *ctx) {
 		extra_bits -= 8;
 	}
 	int shift = extra_bits & 7;
-	int ret = shift > 0 && (ssize_t)ctx->t.gb.msb_cache >> (SIZE_BIT - shift) != -1; // return 1 if not all alignment bits are ones
 	ctx->t.gb.offset = shld(ctx->t.gb.lsb_cache, ctx->t.gb.msb_cache, shift); // offset and msb_cache are the same memory slot
 	ctx->t.gb.range = (size_t)510 << (SIZE_BIT - 9);
 	ctx->t.gb.offset = (ctx->t.gb.offset < ctx->t.gb.range) ? ctx->t.gb.offset : ctx->t.gb.range - 1; // protection against invalid bitstream
-	return ret;
 }
 
 static int cabac_terminate(Edge264Context *ctx) {

@@ -4,7 +4,7 @@ static always_inline i16x8 sixtapHV(i16x8 a, i16x8 b, i16x8 c, i16x8 d, i16x8 e,
 	i16x8 af = a + f;
 	i16x8 be = b + e;
 	i16x8 cd = c + d;
-	return ((((af - be) >> 2) + (cd - be)) >> 2) + cd;
+	return (adds16((af - be) >> 2, cd - be) >> 2) + cd; // results are clipped to 0 or 255 when adds16 saturates
 }
 
 #if SIMD == SSE

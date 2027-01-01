@@ -837,6 +837,7 @@ enum IntraChromaModes {
  * 
  * Common functions defined here are:
  * _ absN - elementwise absolute value
+ * _ adds16 - signed elementwise addition with saturation
  * _ avgu8 - unsigned elementwise average
  * _ broadcastN - copy a N-bit element to all elements
  * _ combine64 - combine the low half of one vector with the high half of another
@@ -1016,6 +1017,7 @@ static const int8_t shz_mask[48] = {
 #elif SIMD == NEON
 	#define abs8(a) (u8x16)vabsq_s8(a)
 	#define abs16(a) (u16x8)vabsq_s16(a)
+	#define adds16(a, b) (i16x8)vqaddq_s16(a, b)
 	#define avgu8(a, b) (u8x16)vrhaddq_u8(a, b)
 	#define combine64(a, b) (i64x2)vcombine_s8(vget_low_s8(a), vget_high_s8(b))
 	#define cvtlo8u16(a) (u16x8)vmovl_u8(vget_low_u8(a))
@@ -1132,6 +1134,7 @@ static const int8_t shz_mask[48] = {
 #elif SIMD == WASM
 	#define abs8(a) (u8x16)wasm_i8x16_abs(a)
 	#define abs16(a) (u16x8)wasm_i16x8_abs(a)
+	#define adds16(a, b) (i16x8)wasm_i16x8_add_sat(a, b)
 	#define avgu8(a, b) (u8x16)wasm_u8x16_avgr(a, b)
 	// using shufflevector instead of wasm_i8x16_shuffle lets clang eliminate (i8x16){}
 	#define broadcast8(a, i) __builtin_shufflevector((i8x16)(a), (i8x16){}, i, i, i, i, i, i, i, i, i, i, i, i, i, i, i, i)
@@ -1541,7 +1544,7 @@ static int renorm_fixed(Edge264Context * restrict ctx, int ret);
 static inline int get_ae_inline(Edge264Context * restrict ctx, int ctxIdx);
 static noinline int get_ae(Edge264Context * restrict ctx, int ctxIdx);
 static inline int get_bypass(Edge264Context *ctx);
-static int cabac_start(Edge264Context *ctx);
+static void cabac_start(Edge264Context *ctx);
 static int cabac_terminate(Edge264Context *ctx);
 static void cabac_init(Edge264Context *ctx);
 
